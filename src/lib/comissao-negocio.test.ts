@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { canalComissaoMatch, comissaoDaVenda, dataPagamento, ehFundoMatri, MATCH_ETAPA_GANHO_OUTBOUND, type VendaParaComissao } from "./comissao-negocio";
+import { canalComissaoMatch, comissaoDaVenda, dataPagamento, diretorEGestor, ehFundoMatri, GESTOR_ACROPOLE, headDaComissao, MATCH_ETAPA_GANHO_OUTBOUND, type VendaParaComissao } from "./comissao-negocio";
 
 const base: VendaParaComissao = { id: "v", valor: 10000, canal: "outbound", closerId: "c", closerCargo: "executivo", indicadorId: null };
 const ctx = { headId: "h", diretorId: "d" };
@@ -176,9 +176,6 @@ describe("comissaoDaVenda", () => {
       expect(l.some((x) => x.beneficiarioId === "h")).toBe(false);
       expect(l.find((x) => x.beneficiarioId === "d" && x.papel === "diretor")?.pct).toBe(2);
     }
-    // Segundo perfil de diretor: se ele fechou, o Head não tem gestão e os 2% são dele.
-    const outro = comissaoDaVenda("matchsales", { ...base, canal: "inbound", closerId: "d2" }, { ...ctx, diretoresIds: new Set(["d", "d2"]) });
-    expect(outro.map((x) => [x.beneficiarioId, x.papel, x.pct])).toEqual([["d2", "closer", 8], ["d2", "diretor", 2]]);
     // Dupla com o Head: ele recebe a parte de quem vendeu, sem gestão.
     const comHead = comissaoDaVenda("matchsales", { ...base, closerId: "d", coCloserId: "h" }, ctx);
     expect(comHead.filter((x) => x.beneficiarioId === "h").map((x) => [x.papel, x.pct])).toEqual([["closer", 5]]);
@@ -244,5 +241,26 @@ describe("Finance, fundo do Matri (sem comissão para o Head)", () => {
     expect(ehFundoMatri("Addebtare", false, "Matri")).toBe(true);
     expect(ehFundoMatri("Matri", false, "Adianta jus")).toBe(false);
     expect(ehFundoMatri("Addebtare", null, null)).toBe(false);
+  });
+});
+
+describe("quem é o Diretor das comissões", () => {
+  const perfis = [
+    { id: "g", full_name: GESTOR_ACROPOLE, role: "diretor", ativo: true },
+    { id: "d", full_name: "Diretor", role: "diretor", ativo: true },
+    { id: "h", full_name: "Head", role: "lider", ativo: true },
+  ];
+  it("o gestor da Acrópole não é o Diretor, mesmo vindo primeiro do banco", () => {
+    expect(diretorEGestor(perfis)).toEqual({ diretorId: "d", gestorId: "g" });
+    expect(diretorEGestor([...perfis].reverse())).toEqual({ diretorId: "d", gestorId: "g" });
+  });
+  it("na Acrópole o gestor leva 1% e o Diretor 2%; nos outros negócios ele não entra", () => {
+    const { diretorId, gestorId } = diretorEGestor(perfis);
+    const vorp = comissaoDaVenda("vorp", base, { diretorId, headId: headDaComissao("vorp", "d", gestorId, diretorId) });
+    expect(vorp.filter((l) => l.papel === "head" || l.papel === "diretor").map((l) => [l.beneficiarioId, l.pct])).toEqual([["g", 1], ["d", 2]]);
+    for (const slug of ["matchsales", "vorp-finance", "vorp-energy"]) {
+      const linhas = comissaoDaVenda(slug, base, { diretorId, headId: headDaComissao(slug, "h", gestorId, diretorId) });
+      expect(linhas.some((l) => l.beneficiarioId === "g")).toBe(false);
+    }
   });
 });

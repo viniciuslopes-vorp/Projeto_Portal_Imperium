@@ -1,6 +1,6 @@
 // Valores a receber de um mês, com quanto cada pessoa leva quando o Diretor liberar.
 import type { SupabaseClient } from "@supabase/supabase-js";
-import { canalComissaoMatch, FINANCE_LIDERES_OUTRA_BU, MATCH_COMISSAO_10_SEMPRE, partesDoRestante, type Canal, type ContextoNegocio, type VendaParaComissao } from "@/lib/comissao-negocio";
+import { canalComissaoMatch, diretorEGestor, headDaComissao, FINANCE_LIDERES_OUTRA_BU, MATCH_COMISSAO_10_SEMPRE, partesDoRestante, type Canal, type ContextoNegocio, type VendaParaComissao } from "@/lib/comissao-negocio";
 import { aReceberDoMes, buscarAReceber, crmComRestante, type AReceber } from "@/lib/comissao-a-receber";
 
 export type ItemAReceber = AReceber & {
@@ -35,7 +35,7 @@ export async function buscarItensAReceber(admin: SupabaseClient, mes: string): P
   const etapaPor = new Map((etapas ?? []).map((d) => [d.deal_id as string, d.stage_id as string]));
 
   const nomePor = new Map((perfis ?? []).map((p) => [p.id as string, p.full_name as string]));
-  const diretorId = ((perfis ?? []).find((p) => p.role === "diretor" && p.ativo)?.id as string | undefined) ?? null;
+  const { diretorId, gestorId } = diretorEGestor(perfis ?? []);
   const comissao10 = new Set((perfis ?? []).filter((p) => MATCH_COMISSAO_10_SEMPRE.includes(p.full_name as string)).map((p) => p.id as string));
   const lideresOutraBu = new Set((perfis ?? []).filter((p) => FINANCE_LIDERES_OUTRA_BU.includes(p.full_name as string)).map((p) => p.id as string));
 
@@ -48,9 +48,8 @@ export async function buscarItensAReceber(admin: SupabaseClient, mes: string): P
     const doNegocio = (membros ?? []).filter((m) => m.negocio_id === n.id);
     const head = doNegocio.find((m) => m.cargo === "head");
     const ctx: ContextoNegocio = {
-      headId: head && head.profile_id !== diretorId ? (head.profile_id as string) : null,
+      headId: headDaComissao(slug, head?.profile_id as string | undefined, gestorId, diretorId),
       diretorId,
-      diretoresIds: new Set((perfis ?? []).filter((p) => p.role === "diretor" && p.ativo).map((p) => p.id as string)),
       membrosIds: new Set(doNegocio.map((m) => m.profile_id as string)),
       comissao10Sempre: comissao10,
       lideresOutraBu,

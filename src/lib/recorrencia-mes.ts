@@ -1,7 +1,7 @@
 // Recorrências de um mês: quais contratos têm recorrência prevista e quanto cada pessoa recebe. O Diretor valida um a um
 // no fechamento; só o confirmado entra na comissão. Acrópole e Galácticos.
 import type { SupabaseClient } from "@supabase/supabase-js";
-import { canalComissaoMatch, comissaoDaVenda, crmNaVorp, FINANCE_LIDERES_OUTRA_BU, indicadorDaVenda, MATCH_COMISSAO_10_SEMPRE, type Canal, type ContextoNegocio, type PapelComissao } from "@/lib/comissao-negocio";
+import { canalComissaoMatch, diretorEGestor, headDaComissao, comissaoDaVenda, crmNaVorp, FINANCE_LIDERES_OUTRA_BU, indicadorDaVenda, MATCH_COMISSAO_10_SEMPRE, type Canal, type ContextoNegocio, type PapelComissao } from "@/lib/comissao-negocio";
 import { ehSinalDePlano, mesesPagosDaVenda, planoVorp, somaMesesData } from "@/lib/sdr-negocio";
 import { buscarDecisoesRecorrencia, type DecisaoRecorrencia } from "@/lib/auditoria-comissao";
 import { buscarValidacoes, mapaDeSaidas, type StatusRecorrencia, type ValidacaoRecorrencia } from "@/lib/recorrencia-validacoes";
@@ -190,7 +190,7 @@ export async function buscarRecorrenciasDoMes(admin: SupabaseClient, ano: number
   const todas = (vendas.data ?? []) as unknown as (VendaRecorrente & { negocio_id: string })[];
 
   const nomePor = new Map((perfis ?? []).map((p) => [p.id as string, p.full_name as string]));
-  const diretorId = ((perfis ?? []).find((p) => p.role === "diretor" && p.ativo)?.id as string | undefined) ?? null;
+  const { diretorId, gestorId } = diretorEGestor(perfis ?? []);
   const comissao10 = new Set((perfis ?? []).filter((p) => MATCH_COMISSAO_10_SEMPRE.includes(p.full_name as string)).map((p) => p.id as string));
   const lideresOutraBu = new Set((perfis ?? []).filter((p) => FINANCE_LIDERES_OUTRA_BU.includes(p.full_name as string)).map((p) => p.id as string));
   const comNome = (partes: ParteRecorrencia[]) => partes.map((p) => ({ ...p, nome: nomePor.get(p.profileId) ?? "—" }));
@@ -203,9 +203,8 @@ export async function buscarRecorrenciasDoMes(admin: SupabaseClient, ano: number
     const membrosN = (membros ?? []).filter((m) => m.negocio_id === n.id);
     const head = membrosN.find((m) => m.cargo === "head");
     const ctx: ContextoNegocio = {
-      headId: head && head.profile_id !== diretorId ? (head.profile_id as string) : null,
+      headId: headDaComissao(slug, head?.profile_id as string | undefined, gestorId, diretorId),
       diretorId,
-      diretoresIds: new Set((perfis ?? []).filter((p) => p.role === "diretor" && p.ativo).map((p) => p.id as string)),
       membrosIds: new Set(membrosN.map((m) => m.profile_id as string)),
       comissao10Sempre: comissao10,
       lideresOutraBu,

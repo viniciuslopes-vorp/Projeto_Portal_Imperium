@@ -10,7 +10,7 @@
 //    "RQA validada" que o closer preenche no Pipefácil: "sim" = validada, "não" = recusada, vazio =
 //    aguardando validação;
 //  - vendas em MRR e recebido: tabela vendas, onde a pessoa é o SDR (indicador) ou quem fechou.
-import { crmNaVorp, percentuais, VORP_TRAVA_ACIMA_DE } from "@/lib/comissao-negocio";
+import { crmNaVorp, diretorEGestor, percentuais, VORP_TRAVA_ACIMA_DE } from "@/lib/comissao-negocio";
 import { buscarValidacoes, mapaDeSaidas } from "@/lib/recorrencia-validacoes";
 import { buscarDecisoesRecorrencia, type DecisaoRecorrencia } from "@/lib/auditoria-comissao";
 import type { SupabaseClient } from "@supabase/supabase-js";
@@ -747,6 +747,6 @@ export async function buscarCarteiraGestao(
   if (error) ({ data, error } = await consulta(base));
   const { data: perfis } = await admin.from("profiles").select("id, full_name, role, ativo");
   const nomes = new Map((perfis ?? []).map((p) => [p.id as string, (p.full_name as string).split(" ")[0]] as const));
-  const diretorId = ((perfis ?? []).find((p) => p.role === "diretor" && p.ativo)?.id as string | undefined) ?? null;
+  const { diretorId } = diretorEGestor(perfis ?? []);
   return comSaidas(admin, negocioId, montarCarteira(await comDecisoes(admin, (data ?? []) as unknown as LinhaVendaCarteira[], detectarPrepago), headId, hoje, pctDe, detectarPrepago, false, { pct: pctGestao, nomes, diretorId, ...(comoDiretor ? { diretorDe: headId } : {}) }));
 }
