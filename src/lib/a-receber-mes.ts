@@ -50,6 +50,7 @@ export async function buscarItensAReceber(admin: SupabaseClient, mes: string): P
     const ctx: ContextoNegocio = {
       headId: head && head.profile_id !== diretorId ? (head.profile_id as string) : null,
       diretorId,
+      diretoresIds: new Set((perfis ?? []).filter((p) => p.role === "diretor" && p.ativo).map((p) => p.id as string)),
       membrosIds: new Set(doNegocio.map((m) => m.profile_id as string)),
       comissao10Sempre: comissao10,
       lideresOutraBu,

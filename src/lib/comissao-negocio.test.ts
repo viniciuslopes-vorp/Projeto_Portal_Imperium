@@ -176,6 +176,9 @@ describe("comissaoDaVenda", () => {
       expect(l.some((x) => x.beneficiarioId === "h")).toBe(false);
       expect(l.find((x) => x.beneficiarioId === "d" && x.papel === "diretor")?.pct).toBe(2);
     }
+    // Segundo perfil de diretor: se ele fechou, o Head não tem gestão e os 2% são dele.
+    const outro = comissaoDaVenda("matchsales", { ...base, canal: "inbound", closerId: "d2" }, { ...ctx, diretoresIds: new Set(["d", "d2"]) });
+    expect(outro.map((x) => [x.beneficiarioId, x.papel, x.pct])).toEqual([["d2", "closer", 8], ["d2", "diretor", 2]]);
     // Dupla com o Head: ele recebe a parte de quem vendeu, sem gestão.
     const comHead = comissaoDaVenda("matchsales", { ...base, closerId: "d", coCloserId: "h" }, ctx);
     expect(comHead.filter((x) => x.beneficiarioId === "h").map((x) => [x.papel, x.pct])).toEqual([["closer", 5]]);

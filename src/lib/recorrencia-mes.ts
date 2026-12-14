@@ -205,6 +205,7 @@ export async function buscarRecorrenciasDoMes(admin: SupabaseClient, ano: number
     const ctx: ContextoNegocio = {
       headId: head && head.profile_id !== diretorId ? (head.profile_id as string) : null,
       diretorId,
+      diretoresIds: new Set((perfis ?? []).filter((p) => p.role === "diretor" && p.ativo).map((p) => p.id as string)),
       membrosIds: new Set(membrosN.map((m) => m.profile_id as string)),
       comissao10Sempre: comissao10,
       lideresOutraBu,

@@ -184,6 +184,8 @@ export type ContextoNegocio = {
   /** Head do negócio, se houver. */
   headId: string | null;
   diretorId: string | null;
+  /** Todos os perfis ativos com papel de diretor (há mais de um): para saber se um deles participou da venda. */
+  diretoresIds?: ReadonlySet<string>;
   /** Quem é do negócio (para saber se o participante de uma venda é de outra BU). Ausente = ninguém é do negócio. */
   membrosIds?: ReadonlySet<string>;
   /** Match Sales: ids de quem recebe 10% no fechamento em qualquer canal. */
@@ -294,8 +296,9 @@ export function comissaoDaVenda(slug: string, venda: VendaParaComissao, ctx: Con
     const headNaVenda = venda.closerId === ctx.headId || venda.coCloserId === ctx.headId;
     const dupla = !!venda.coCloserId && venda.coCloserId !== venda.closerId;
     // Diretor presente na venda (responsável, co-responsável ou BDR): o Head não tem gestão; os 2% são do Diretor (2026-11-26).
-    const diretorPresente = !!ctx.diretorId && [venda.closerId, venda.coCloserId, venda.indicadorId].includes(ctx.diretorId);
-    if (diretorPresente) add(ctx.diretorId, "diretor", p.head);
+    // Há mais de um perfil de diretor: vale qualquer um que esteja na venda, e os 2% são de quem participou.
+    const diretorNaVenda = [venda.closerId, venda.coCloserId, venda.indicadorId].find((id) => !!id && (id === ctx.diretorId || !!ctx.diretoresIds?.has(id)));
+    if (diretorNaVenda) add(diretorNaVenda, "diretor", p.head);
     else if (!headNaVenda) add(ctx.headId, "head", p.head);
     else if (dupla) {
       add(ctx.headId, "head", p.head / 2);
@@ -517,7 +520,7 @@ export async function buscarComissoesNegocios(supabase: SupabaseClient, ano: num
     lerVendas(colunasVenda + ", co_closer_id").then(async (r) => (r.error ? await lerVendas(colunasVenda) : r)),
     supabase.from("profile_negocios").select("negocio_id, profile_id, cargo").in("negocio_id", ids),
     supabase.from("profiles").select("id").eq("role", "diretor").eq("ativo", true).limit(1),
-    supabase.from("profiles").select("id, full_name"),
+    supabase.from("profiles").select("id, full_name, role, ativo"),
   ]);
 
   // Vendas pagas em partes: no mês da venda vale o que tinha entrado; o restante entra no mês em que o Diretor libera.
@@ -618,6 +621,7 @@ export async function buscarComissoesNegocios(supabase: SupabaseClient, ano: num
     const ctx: ContextoNegocio = {
       headId: head && head.profile_id !== diretorId ? head.profile_id : null,
       diretorId,
+      diretoresIds: new Set((perfis ?? []).filter((p) => p.role === "diretor" && p.ativo).map((p) => p.id as string)),
       membrosIds: new Set(membrosN.map((m) => m.profile_id as string)),
       comissao10Sempre: new Set((perfis ?? []).filter((p) => MATCH_COMISSAO_10_SEMPRE.includes(p.full_name as string)).map((p) => p.id as string)),
       lideresOutraBu: new Set((perfis ?? []).filter((p) => FINANCE_LIDERES_OUTRA_BU.includes(p.full_name as string)).map((p) => p.id as string)),
