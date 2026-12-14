@@ -264,3 +264,22 @@ describe("quem é o Diretor das comissões", () => {
     }
   });
 });
+
+describe("venda em que o Diretor foi sozinho", () => {
+  const ctxD = { headId: "h", diretorId: "d" };
+  const venda: VendaParaComissao = { ...base, canal: "inbound", closerId: "d", closerCargo: null };
+  it("toda a comissão é dele, em qualquer negócio", () => {
+    for (const slug of ["vorp", "matchsales", "vorp-finance", "vorp-energy"]) {
+      const l = comissaoDaVenda(slug, venda, ctxD);
+      expect(l.length).toBeGreaterThan(0);
+      expect(l.every((x) => x.beneficiarioId === "d")).toBe(true);
+    }
+  });
+  it("Acrópole: leva o % de pré-vendas, o de closer e toda a gestão", () => {
+    expect(soma(comissaoDaVenda("vorp", { ...venda, valor: 2000 }, ctxD))).toBe(160);
+  });
+  it("com outra pessoa na venda, vale a regra normal", () => {
+    expect(comissaoDaVenda("vorp", { ...venda, indicadorId: "s" }, ctxD).some((x) => x.beneficiarioId === "s")).toBe(true);
+    expect(comissaoDaVenda("vorp", venda, { ...ctxD, diretorId: "outro" }).some((x) => x.beneficiarioId === "h")).toBe(true);
+  });
+});

@@ -267,8 +267,26 @@ export const indicadorDaVenda = (slug: string, v: { indicador_id?: string | null
 /** Vorp: a trava de 3 x MRR só vale para vendas acima deste valor. */
 export const VORP_TRAVA_ACIMA_DE = 50000;
 
-/** Linhas de comissão de uma venda (vazio quando o negócio ainda não tem regra). */
+/** O Diretor fez a venda sozinho: fechou e não há outra pessoa nela (pré-vendas, dupla ou fundo do Matri). Pura. */
+export function diretorVendeuSozinho(venda: VendaParaComissao, ctx: ContextoNegocio): boolean {
+  const dir = ctx.diretorId;
+  if (!dir || venda.closerId !== dir) return false;
+  return [venda.indicadorId, venda.coCloserId, venda.fundoMatri?.sdrId, venda.fundoMatri?.closerId].every((id) => !id || id === dir);
+}
+
+/**
+ * Linhas de comissão de uma venda (vazio quando o negócio ainda não tem regra).
+ * Venda em que o Diretor foi sozinho: toda a comissão é dele, inclusive o que seria do Head, do gestor e, na Acrópole,
+ * o % de pré-vendas (decisão do Diretor, 2026-12-14).
+ */
 export function comissaoDaVenda(slug: string, venda: VendaParaComissao, ctx: ContextoNegocio): LinhaComissao[] {
+  if (!diretorVendeuSozinho(venda, ctx)) return linhasPelaRegra(slug, venda, ctx);
+  const comPreVendas = slug === "vorp" && !venda.crm ? { ...venda, indicadorId: venda.closerId } : venda;
+  return linhasPelaRegra(slug, comPreVendas, ctx).map((l) => ({ ...l, beneficiarioId: ctx.diretorId!, papel: l.papel === "head" ? "diretor" : l.papel }));
+}
+
+/** Linhas de comissão de uma venda (vazio quando o negócio ainda não tem regra). */
+function linhasPelaRegra(slug: string, venda: VendaParaComissao, ctx: ContextoNegocio): LinhaComissao[] {
   const p = percentuais(slug, venda);
   if (!p) return [];
   const linhas: LinhaComissao[] = [];
