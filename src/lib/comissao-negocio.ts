@@ -113,9 +113,32 @@ function comissaoCrmNaVorp(venda: VendaParaComissao, regra: RegraCrmNaVorp, ctx:
   );
   const gestao = percentuais("matchsales", venda)!.head;
   if (ctx.diretorId) doCrm.push({ beneficiarioId: ctx.diretorId, papel: "diretor", pct: gestao, base: parteCrm, valor: (parteCrm * gestao) / 100 });
+  // O gestor da Acrópole leva o 1% dele em todas as vendas da Acrópole, também na parte de CRM (2026-12-14).
+  if (ctx.headId) doCrm.push({ beneficiarioId: ctx.headId, papel: "head", pct: 1, base: parteCrm, valor: parteCrm / 100 });
   const resto = Math.round((venda.valor - parteCrm) * 100) / 100;
   const doResto = resto > 0 ? comissaoDaVenda("vorp", { ...venda, crm: null, valor: resto, mrr: null, valorAntecipado: resto, valorTotalContrato: null }, ctx) : [];
   return [...doCrm.map((l) => ({ ...l, crm: true })), ...doResto];
+}
+
+/**
+ * Acrópole: o gestor comercial leva o 1% de gestão e o Diretor fica com os 2% (decisão do Diretor, 2026-12-14).
+ * Ele também tem o papel de diretor no portal (para acesso), mas não é o Diretor das comissões.
+ */
+export const GESTOR_ACROPOLE = "Ricássio";
+
+/** Quem é o Diretor das comissões e quem é o gestor da Acrópole (pura): sem depender da ordem em que o banco devolve. */
+export function diretorEGestor(perfis: { id?: unknown; full_name?: unknown; role?: unknown; ativo?: unknown }[]): { diretorId: string | null; gestorId: string | null } {
+  const ativos = perfis.filter((p) => p.ativo);
+  const gestor = ativos.find((p) => p.full_name === GESTOR_ACROPOLE);
+  const diretores = ativos.filter((p) => p.role === "diretor");
+  const diretor = diretores.find((p) => p !== gestor) ?? diretores[0];
+  return { diretorId: (diretor?.id as string | undefined) ?? null, gestorId: (gestor?.id as string | undefined) ?? null };
+}
+
+/** Quem leva a gestão do negócio: na Acrópole o gestor comercial; nos demais, o Head. O próprio Diretor não conta. */
+export function headDaComissao(slug: string, headDoNegocio: string | null | undefined, gestorId: string | null, diretorId: string | null): string | null {
+  const id = slug === "vorp" && gestorId ? gestorId : headDoNegocio ?? null;
+  return id !== diretorId ? id : null;
 }
 
 /** Match Sales: quem recebe sempre 10% no fechamento, mesmo no inbound (combinado com o time, 2026-11-18). */
@@ -244,8 +267,26 @@ export const indicadorDaVenda = (slug: string, v: { indicador_id?: string | null
 /** Vorp: a trava de 3 x MRR só vale para vendas acima deste valor. */
 export const VORP_TRAVA_ACIMA_DE = 50000;
 
-/** Linhas de comissão de uma venda (vazio quando o negócio ainda não tem regra). */
+/** O Diretor fez a venda sozinho: fechou e não há outra pessoa nela (pré-vendas, dupla ou fundo do Matri). Pura. */
+export function diretorVendeuSozinho(venda: VendaParaComissao, ctx: ContextoNegocio): boolean {
+  const dir = ctx.diretorId;
+  if (!dir || venda.closerId !== dir) return false;
+  return [venda.indicadorId, venda.coCloserId, venda.fundoMatri?.sdrId, venda.fundoMatri?.closerId].every((id) => !id || id === dir);
+}
+
+/**
+ * Linhas de comissão de uma venda (vazio quando o negócio ainda não tem regra).
+ * Venda em que o Diretor foi sozinho: toda a comissão é dele, inclusive o que seria do Head, do gestor e, na Acrópole,
+ * o % de pré-vendas (decisão do Diretor, 2026-12-14).
+ */
 export function comissaoDaVenda(slug: string, venda: VendaParaComissao, ctx: ContextoNegocio): LinhaComissao[] {
+  if (!diretorVendeuSozinho(venda, ctx)) return linhasPelaRegra(slug, venda, ctx);
+  const comPreVendas = slug === "vorp" && !venda.crm ? { ...venda, indicadorId: venda.closerId } : venda;
+  return linhasPelaRegra(slug, comPreVendas, ctx).map((l) => ({ ...l, beneficiarioId: ctx.diretorId!, papel: l.papel === "head" ? "diretor" : l.papel }));
+}
+
+/** Linhas de comissão de uma venda (vazio quando o negócio ainda não tem regra). */
+function linhasPelaRegra(slug: string, venda: VendaParaComissao, ctx: ContextoNegocio): LinhaComissao[] {
   const p = percentuais(slug, venda);
   if (!p) return [];
   const linhas: LinhaComissao[] = [];
@@ -513,11 +554,10 @@ export async function buscarComissoesNegocios(supabase: SupabaseClient, ano: num
 
   const colunasVenda = "id, negocio_id, profile_id, indicador_id, canal, valor, data, cliente, mrr, valor_antecipado, valor_total_contrato, primeiro_contrato, recorrencia, valor_cliente, tipo_contrato, valor_implantacao, crm_deal_id";
   const lerVendas = (colunas: string) => supabase.from("vendas").select(colunas).in("negocio_id", ids).gte("data", inicio).lt("data", fimExcl).range(0, 19999);
-  const [vendasBruto, { data: membros }, { data: diretor }, { data: perfis }] = await Promise.all([
+  const [vendasBruto, { data: membros }, { data: perfis }] = await Promise.all([
     lerVendas(colunasVenda + ", co_closer_id").then(async (r) => (r.error ? await lerVendas(colunasVenda) : r)),
     supabase.from("profile_negocios").select("negocio_id, profile_id, cargo").in("negocio_id", ids),
-    supabase.from("profiles").select("id").eq("role", "diretor").eq("ativo", true).limit(1),
-    supabase.from("profiles").select("id, full_name"),
+    supabase.from("profiles").select("id, full_name, role, ativo"),
   ]);
 
   // Vendas pagas em partes: no mês da venda vale o que tinha entrado; o restante entra no mês em que o Diretor libera.
@@ -609,14 +649,14 @@ export async function buscarComissoesNegocios(supabase: SupabaseClient, ano: num
   }
 
   const nomePor = new Map((perfis ?? []).map((p) => [p.id as string, p.full_name as string]));
-  const diretorId = (diretor ?? [])[0]?.id ?? null;
+  const { diretorId, gestorId } = diretorEGestor(perfis ?? []);
 
   return lista.map((n) => {
     const membrosN = (membros ?? []).filter((m) => m.negocio_id === n.id);
     const head = membrosN.find((m) => m.cargo === "head");
     // Vorp sem Head: o Diretor ocupa a Gestão (e o % de Head some).
     const ctx: ContextoNegocio = {
-      headId: head && head.profile_id !== diretorId ? head.profile_id : null,
+      headId: headDaComissao(n.slug, head?.profile_id, gestorId, diretorId),
       diretorId,
       membrosIds: new Set(membrosN.map((m) => m.profile_id as string)),
       comissao10Sempre: new Set((perfis ?? []).filter((p) => MATCH_COMISSAO_10_SEMPRE.includes(p.full_name as string)).map((p) => p.id as string)),
