@@ -10,7 +10,7 @@
 //    "RQA validada" que o closer preenche no Pipefácil: "sim" = validada, "não" = recusada, vazio =
 //    aguardando validação;
 //  - vendas em MRR e recebido: tabela vendas, onde a pessoa é o SDR (indicador) ou quem fechou.
-import { crmNaVorp, diretorEGestor, percentuais, VORP_TRAVA_ACIMA_DE } from "@/lib/comissao-negocio";
+import { comissaoDaVenda, crmNaVorp, diretorEGestor, headDaComissao, indicadorDaVenda, percentuais, VORP_TRAVA_ACIMA_DE } from "@/lib/comissao-negocio";
 import { buscarValidacoes, mapaDeSaidas } from "@/lib/recorrencia-validacoes";
 import { buscarDecisoesRecorrencia, type DecisaoRecorrencia } from "@/lib/auditoria-comissao";
 import type { SupabaseClient } from "@supabase/supabase-js";
@@ -749,4 +749,52 @@ export async function buscarCarteiraGestao(
   const nomes = new Map((perfis ?? []).map((p) => [p.id as string, (p.full_name as string).split(" ")[0]] as const));
   const { diretorId } = diretorEGestor(perfis ?? []);
   return comSaidas(admin, negocioId, montarCarteira(await comDecisoes(admin, (data ?? []) as unknown as LinhaVendaCarteira[], detectarPrepago), headId, hoje, pctDe, detectarPrepago, false, { pct: pctGestao, nomes, diretorId, ...(comoDiretor ? { diretorDe: headId } : {}) }));
+}
+
+/** % do Diretor na recorrência de um contrato da Acrópole: a mesma regra da venda (100% quando ele foi sozinho). Pura. */
+export function pctDoDiretorNaRecorrencia(v: LinhaVendaCarteira, diretorId: string, gestorId: string | null, crm: boolean): number {
+  const linhas = comissaoDaVenda(
+    "vorp",
+    {
+      id: v.id ?? "",
+      valor: 100,
+      canal: (v.canal as "outbound" | "inbound" | null) ?? null,
+      closerId: v.profile_id as string,
+      closerCargo: null,
+      indicadorId: indicadorDaVenda("vorp", v),
+      coCloserId: v.co_closer_id ?? null,
+      mrr: 100,
+      primeiroContrato: true,
+      crm: crm ? { recebido: null, implantacao: 0, meses: 1, parcelas: null } : null,
+    },
+    { diretorId, headId: headDaComissao("vorp", null, gestorId, diretorId) },
+  );
+  return linhas.filter((l) => l.beneficiarioId === diretorId).reduce((t, l) => t + l.valor, 0);
+}
+
+/** Carteira de recorrência do Diretor na Acrópole: todos os contratos com MRR, com a parte dele em cada um. */
+export async function buscarCarteiraDiretorVorp(admin: SupabaseClient, negocioId: string, hoje: string): Promise<ContratoCarteira[]> {
+  const consulta = (colunas: string) => admin.from("vendas").select(colunas).eq("negocio_id", negocioId).gt("mrr", 0).order("data").range(0, 4999);
+  const base = "id, data, cliente, crm_deal_id, mrr, valor, canal, profile_id, indicador_id, primeiro_contrato, valor_antecipado, valor_total_contrato, valor_implantacao, produto";
+  let { data, error } = await consulta(base + ", tipo_contrato, co_closer_id");
+  if (error) ({ data, error } = await consulta(base + ", tipo_contrato"));
+  if (error) ({ data, error } = await consulta(base));
+  const { data: perfis } = await admin.from("profiles").select("id, full_name, role, ativo");
+  const nomes = new Map((perfis ?? []).map((p) => [p.id as string, (p.full_name as string).split(" ")[0]] as const));
+  const { diretorId, gestorId } = diretorEGestor(perfis ?? []);
+  if (!diretorId) return [];
+  const vendas = (data ?? []) as unknown as LinhaVendaCarteira[];
+  // Mesma chave do contrato usada na carteira; vale o lançamento mais recente.
+  const ultima = new Map(vendas.map((v) => [(v.cliente ?? "").trim().toLowerCase() || v.crm_deal_id || v.data, v] as const));
+  // Sem diretorId no grupo de gestão: todos os contratos entram, inclusive os que ele não fechou.
+  const carteira = montarCarteira(vendas, diretorId, hoje, () => 0, "vorp", false, { pct: 0, nomes, diretorId: null });
+  return comSaidas(
+    admin,
+    negocioId,
+    carteira.map((c) => {
+      const v = ultima.get(c.chave);
+      const pct = v ? pctDoDiretorNaRecorrencia(v, diretorId, gestorId, !!c.crm) : 0;
+      return { ...c, pct, porMes: ((c.parcela ? c.parcela.valor : c.mrr) * pct) / 100 };
+    }),
+  );
 }

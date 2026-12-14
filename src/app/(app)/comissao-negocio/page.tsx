@@ -7,7 +7,7 @@ import { getViewerContext } from "@/lib/preview";
 import { hojeBR } from "@/lib/data-br";
 import { COOKIE_NEGOCIO, NEGOCIO_COR, buscarNegociosVisiveis, negocioEmFoco, nomeEquipe, veConsolidado } from "@/lib/negocios";
 import { buscarComissoesNegocios, soDaPessoa, MATCH_COMISSAO_10_SEMPRE, percentuais, type ComissaoNegocio, type PapelComissao } from "@/lib/comissao-negocio";
-import { buscarCarteira, buscarCarteiraGestao, buscarPainelSdr, temRqa, vinculoPreVendas } from "@/lib/sdr-negocio";
+import { buscarCarteira, buscarCarteiraDiretorVorp, buscarCarteiraGestao, buscarPainelSdr, temRqa, vinculoPreVendas } from "@/lib/sdr-negocio";
 import { ExplicacaoComissaoCloserVorp, ExplicacaoComissaoMatch, ExplicacaoComissaoVorp, CarteiraRecorrencia, PainelComissaoSdr, pctNegocio } from "@/components/negocio/ComissaoSdr";
 import { vinculoCloser } from "@/lib/closer-negocio";
 import { buscarComissaoEnergia, vinculoEnergia } from "@/lib/energy-time";
@@ -194,6 +194,13 @@ export default async function ComissaoNegocioPage(props: { searchParams: Promise
     blocoGestaoMatch = <CarteiraRecorrencia carteira={carteiraGestao} titulo="Minha carteira · recorrência · Galácticos (gestão)" />;
   }
 
+  // Diretor: a parte dele na recorrência da Acrópole (gestão em todos os contratos; 100% nos que fechou sozinho).
+  const vorpDoDiretor = ehDiretor ? visiveis.find((n) => n.slug === "vorp") : undefined;
+  const blocoCarteiraVorp =
+    vorpDoDiretor && (!foco || foco.slug === "vorp") ? (
+      <CarteiraRecorrencia carteira={await buscarCarteiraDiretorVorp(createAdminClient(), vorpDoDiretor.id, hoje)} titulo="Minha carteira · recorrência · Acrópole" />
+    ) : null;
+
   // Diretor: aviso dos casos do Match que esperam revisão neste mês.
   let casosPendentes = 0;
   if (matchDoDiretor && (!foco || foco.slug === "matchsales")) {
@@ -329,6 +336,8 @@ export default async function ComissaoNegocioPage(props: { searchParams: Promise
       <MinhaParteAReceber itens={restantes} profileId={user.id} />
 
       {blocoSdr}
+
+      {blocoCarteiraVorp}
 
       {blocoGestaoMatch}
 
