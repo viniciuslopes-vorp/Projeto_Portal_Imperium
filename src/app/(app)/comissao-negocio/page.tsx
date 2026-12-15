@@ -6,7 +6,7 @@ import ExplicacaoComissaoFinance from "@/components/negocio/ExplicacaoComissaoFi
 import { getViewerContext } from "@/lib/preview";
 import { hojeBR } from "@/lib/data-br";
 import { COOKIE_NEGOCIO, NEGOCIO_COR, buscarNegociosVisiveis, negocioEmFoco, nomeEquipe, veConsolidado } from "@/lib/negocios";
-import { buscarComissoesNegocios, soDaPessoa, MATCH_COMISSAO_10_SEMPRE, percentuais, type ComissaoNegocio, type PapelComissao } from "@/lib/comissao-negocio";
+import { buscarComissoesNegocios, diretorEGestor, soDaPessoa, MATCH_COMISSAO_10_SEMPRE, percentuais, type ComissaoNegocio, type PapelComissao } from "@/lib/comissao-negocio";
 import { buscarCarteira, buscarCarteiraDiretorVorp, buscarCarteiraGestao, buscarPainelSdr, temRqa, vinculoPreVendas } from "@/lib/sdr-negocio";
 import { ExplicacaoComissaoCloserVorp, ExplicacaoComissaoMatch, ExplicacaoComissaoVorp, CarteiraRecorrencia, PainelComissaoSdr, pctNegocio } from "@/components/negocio/ComissaoSdr";
 import { vinculoCloser } from "@/lib/closer-negocio";
@@ -83,6 +83,10 @@ export default async function ComissaoNegocioPage(props: { searchParams: Promise
   }
   // Esta tela é a comissão de quem está olhando, líder ou não: as linhas e os totais dos outros nem chegam aqui.
   const ehDiretor = eu.role === "diretor";
+  // O Diretor das comissões é um só. Quem tem papel de diretor no cadastro (o gestor da Acrópole) vê as próprias comissões,
+  // mas não os blocos do Diretor (gestão do Match, Energy, carteira da Acrópole e pendências).
+  const { data: perfisComissao } = await createAdminClient().from("profiles").select("id, full_name, role, ativo");
+  const ehDiretorReal = ehDiretor && user.id === diretorEGestor(perfisComissao ?? []).diretorId;
   const dados = soDaPessoa([...dadosProprios, ...dadosExternos], user.id);
   const headDe = new Set(visiveis.filter((n) => n.cargo === "head" && !ehDiretor).map((n) => n.slug));
 
@@ -177,7 +181,7 @@ export default async function ComissaoNegocioPage(props: { searchParams: Promise
   // Head do Match Sales: carteira de recorrência do time (gestão) e, onde ele é da dupla, o fechamento também.
   let blocoGestaoMatch: React.ReactNode = null;
   const headMatch = ehDiretor ? null : visiveis.find((n) => n.cargo === "head" && n.slug === "matchsales");
-  const matchDoDiretor = ehDiretor ? visiveis.find((n) => n.slug === "matchsales") : undefined;
+  const matchDoDiretor = ehDiretorReal ? visiveis.find((n) => n.slug === "matchsales") : undefined;
   if (matchDoDiretor && (!foco || foco.slug === "matchsales")) {
     // Diretor: a parte dele na recorrência do Match (gestão de 2% nos contratos em que o Davi fechou sozinho, 1% nos de dupla com ele).
     const admin = createAdminClient();
@@ -195,7 +199,7 @@ export default async function ComissaoNegocioPage(props: { searchParams: Promise
   }
 
   // Diretor: a parte dele na recorrência da Acrópole (gestão em todos os contratos; 100% nos que fechou sozinho).
-  const vorpDoDiretor = ehDiretor ? visiveis.find((n) => n.slug === "vorp") : undefined;
+  const vorpDoDiretor = ehDiretorReal ? visiveis.find((n) => n.slug === "vorp") : undefined;
   const blocoCarteiraVorp =
     vorpDoDiretor && (!foco || foco.slug === "vorp") ? (
       <CarteiraRecorrencia carteira={await buscarCarteiraDiretorVorp(createAdminClient(), vorpDoDiretor.id, hoje)} titulo="Minha carteira · recorrência · Acrópole" />
@@ -215,10 +219,10 @@ export default async function ComissaoNegocioPage(props: { searchParams: Promise
   let blocoEnergia: React.ReactNode = null;
   let energiaDoHead: number | null = null; // comissão do Head do Energy (individual + time), para o total do mês
   const vEnergia = ehDiretor ? null : await vinculoEnergia(supabase, user.id);
-  if ((vEnergia || ehDiretor) && (!foco || foco.slug === "vorp-energy")) {
+  if ((vEnergia || ehDiretorReal) && (!foco || foco.slug === "vorp-energy")) {
     try {
       const ce = await buscarComissaoEnergia(createAdminClient(), { ano, mes });
-      if (ehDiretor) {
+      if (ehDiretorReal) {
         blocoEnergia = <ComissaoEnergiaDiretor dados={ce} />;
         energiaDoHead = ce.diretorTotal + (ce.pessoas.find((p) => p.id === user.id)?.total ?? 0);
       } else if (vEnergia?.cargo === "head") {
@@ -300,13 +304,13 @@ export default async function ComissaoNegocioPage(props: { searchParams: Promise
         </div>
       )}
 
-      {ehDiretor && recorrencias.some((i) => i.status === "pendente") && (!foco || NEGOCIOS_COM_RECORRENCIA.includes(foco.slug)) && (
+      {ehDiretorReal && recorrencias.some((i) => i.status === "pendente") && (!foco || NEGOCIOS_COM_RECORRENCIA.includes(foco.slug)) && (
         <Link href={`/auditoria-comissao?mes=${ano}-${String(mes).padStart(2, "0")}`} className="block rounded-lg border border-amber-400/50 bg-imperium-surface p-3 text-sm text-amber-300 hover:border-amber-400">
           {recorrencias.filter((i) => i.status === "pendente").length} recorrências esperam sua validação neste mês →
         </Link>
       )}
 
-      {ehDiretor && restantesPendentes > 0 && (
+      {ehDiretorReal && restantesPendentes > 0 && (
         <Link href={`/auditoria-comissao?mes=${ano}-${String(mes).padStart(2, "0")}`} className="block rounded-lg border border-amber-400/50 bg-imperium-surface p-3 text-sm text-amber-300 hover:border-amber-400">
           {restantesPendentes} {restantesPendentes === 1 ? "valor a receber aguarda" : "valores a receber aguardam"} sua confirmação de pagamento →
         </Link>
