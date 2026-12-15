@@ -25,11 +25,11 @@ import { hojeBR } from "@/lib/data-br";
 export const CARGOS_PRE_VENDAS = ["sdr", "bdr", "pre_vendas"];
 
 /**
- * Valor de cada RQA validada, por canal do lead. Vorp: R$ 20 no outbound e R$ 10 no inbound (regra
- * anotada em comissao-negocio.ts; a validação fica para o fim do mês). Referido e Eventos pagam como inbound.
+ * Valor de cada RQA validada, por canal do lead. Vorp: R$ 30 no outbound e R$ 20 no inbound (Diretor,
+ * 2026-12-15; antes 20 e 10). Referido e Eventos pagam como inbound. A Auditoria → RQA usa os mesmos valores.
  */
 export const RQA_VALOR: Record<string, Record<CanalPortal, number>> = {
-  vorp: { outbound: 20, inbound: 10, indicacao: 10, eventos: 10 },
+  vorp: { outbound: 30, inbound: 20, indicacao: 20, eventos: 20 },
 };
 
 /**

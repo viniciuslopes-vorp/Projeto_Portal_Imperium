@@ -29,6 +29,15 @@ describe("RQA", () => {
     expect(bantPreenchidos(l({ cargo: null, timing: null }))).toBe(2);
   });
 
+  it("valor por canal: 30 no outbound e 20 no inbound", () => {
+    const lista = [l({ id: "a", canal: "outbound", rqa: "sim" }), l({ id: "b", canal: "inbound", rqa: "sim" }), l({ id: "c", canal: "inbound", rqa: "sim" })];
+    const ok = { decisao: "aprovada" as const, observacao: null, atualizadoEm: "", atualizadoPor: null };
+    const g = new Map<string, ValidacaoGerente>([["a", ok], ["b", ok]]);
+    const r = resumirRqa(lista, g, (x) => (x.canal === "outbound" ? 30 : 20));
+    expect(r.previsao).toBe(70);
+    expect(r.comissao).toBe(50);
+  });
+
   it("paga no dia 15 do mês seguinte", () => {
     expect(pagamentoDoMes("2026-11")).toBe("2026-12-15");
     expect(pagamentoDoMes("2026-12")).toBe("2027-01-15");

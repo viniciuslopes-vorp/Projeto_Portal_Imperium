@@ -182,7 +182,7 @@ export const CRM_POR_NEGOCIO: Record<string, ConfigCrm> = {
     pipelinesSemNivelNaCriacao: ["cmq9wwt6u024441npj37o5f2y"], // [Vorp] Funil de Vendas
     // Follow: os leads abertos no Funil de Vendas, pela Temperatura (17/11/2026; a Match Sales não tem o campo).
     follow: { pipelineId: "cmq9wwt6u024441npj37o5f2y", campoTemperatura: "temperatura" },
-    // RQA: R$ 30 por RQA aprovada pelo gerente (era R$ 80 no sistema antigo); no Senatus, de novembro/2026
+    // RQA: valor padrão R$ 30; o valor por canal (30 outbound / 20 inbound) está em RQA_VALOR, em sdr-negocio.ts (era R$ 80 no sistema antigo); no Senatus, de novembro/2026
     // em diante (outubro ficou no sistema antigo; 18/11/2026).
     // Validam: o Diretor, o Head e o gestor comercial (Ricássio; 18/11/2026).
     rqa: { valor: 30, desde: "2026-11", validadores: ["3ec29ffe-471f-4d5b-bae7-f9cdae8b5c5e"] },
