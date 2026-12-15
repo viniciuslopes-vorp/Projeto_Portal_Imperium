@@ -20,7 +20,7 @@ import { buscarMencoesPendentes } from "@/lib/social";
 import { logErroSupabase } from "@/lib/log-erro-supabase";
 import { buscarPermissoesAnalista, type AreaAnalista } from "@/lib/permissoes-analista";
 import { ehGestorDeSdrs } from "@/lib/sdr-negocio";
-import { VISAO_EXECUTIVA, rotaLiberadaVisaoExecutiva } from "@/lib/visao-executiva";
+import { VISAO_EXECUTIVA, podeVerResumoComissoes, rotaLiberadaVisaoExecutiva } from "@/lib/visao-executiva";
 
 export const dynamic = "force-dynamic";
 // Tempo da função (Vercel): o botão "Sincronizar todas as integrações" do menu roda as leituras de todos os negócios.
@@ -313,6 +313,12 @@ export default async function AppLayout({ children }: { children: React.ReactNod
   if (ehConsultorFinance || (papelAtual === "diretor" && !previewPessoa) || permissoesAnalista?.leads.ver) {
     const pos = itensVisiveis.findIndex((i) => i.type === "link" && i.href === "/tarefas");
     itensVisiveis.splice(pos >= 0 ? pos + 1 : 1, 0, { type: "link", href: "/leads", label: "Meus Leads" });
+  }
+
+  // Resumo de Comissões: só o Diretor, Alan e Guilherme Viana (a conta real, nunca a visualização de outra pessoa).
+  if (user && podeVerResumoComissoes(user.id)) {
+    const pos = itensVisiveis.findIndex((i) => i.type === "group" && i.label === "Financeiro");
+    itensVisiveis.splice(pos >= 0 ? pos + 1 : itensVisiveis.length, 0, { type: "link", href: "/resumo-comissoes", label: "Resumo de Comissões" });
   }
 
   // Exceção pontual (ver src/lib/acessos-especiais.ts): Forecast liberado
