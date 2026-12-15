@@ -26,6 +26,9 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { buscarAReceber, recebidoNaVenda, type AReceber } from "@/lib/comissao-a-receber";
 import { buscarValidacoes, type ValidacaoRecorrencia } from "@/lib/recorrencia-validacoes";
+import { rqasAprovadasDoMes } from "@/lib/rqa";
+import type { AuditoriaGravada } from "@/lib/integracoes/auditoria";
+import { CRM_POR_NEGOCIO } from "@/lib/integracoes/config";
 
 export type Canal = "outbound" | "inbound" | "indicacao" | "eventos";
 export type PapelComissao = "closer" | "sdr" | "bdr" | "head" | "diretor";
@@ -469,7 +472,9 @@ export type ItemComissao = {
   pct: number;
   base: number;
   valor: number;
-  tipo?: "base" | "desagio" | "implantacao" | "recorrencia" | "restante";
+  tipo?: "base" | "desagio" | "implantacao" | "recorrencia" | "restante" | "rqa";
+  /** RQA: canal do lead (define o valor). */
+  canalRqa?: string;
   /** Linha da parte de CRM de uma venda da Acrópole. */
   crm?: boolean;
   /** Regra de CRM da venda (define a recorrência dela). */
@@ -651,6 +656,42 @@ export async function buscarComissoesNegocios(supabase: SupabaseClient, ano: num
   const nomePor = new Map((perfis ?? []).map((p) => [p.id as string, p.full_name as string]));
   const { diretorId, gestorId } = diretorEGestor(perfis ?? []);
 
+  // RQA da Acrópole: as aprovadas pelo gerente comercial, de reuniões realizadas no mês, entram como comissão do BDR
+  // (R$ 30 no outbound, R$ 20 no inbound; paga no dia 15 do mês seguinte, como as vendas).
+  const rqaPorNegocio = new Map<string, { profileId: string; id: string; cliente: string | null; data: string; canal: string; valor: number }[]>();
+  const negVorp = lista.find((n) => n.slug === "vorp");
+  const cfgRqa = CRM_POR_NEGOCIO.vorp?.rqa;
+  if (negVorp && cfgRqa && inicio.slice(0, 7) >= cfgRqa.desde) {
+    try {
+      const admin = createAdminClient();
+      const [{ data: vals }, { data: est }] = await Promise.all([
+        admin.from("rqa_gerente").select("deal_id").eq("negocio_id", negVorp.id).eq("decisao", "aprovada"),
+        admin.from("integracao_estado").select("valor").eq("chave", "auditoria:vorp").maybeSingle(),
+      ]);
+      const leads = ((est?.valor as AuditoriaGravada | null)?.leads ?? []);
+      const semAcento = (x: string) => x.normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase().trim();
+      const perfilPorNome = new Map((perfis ?? []).filter((p) => p.ativo !== false).map((p) => [semAcento(String(p.full_name ?? "")), p.id as string]));
+      const itens: { profileId: string; id: string; cliente: string | null; data: string; canal: string; valor: number }[] = [];
+      for (const { lead, valor } of rqasAprovadasDoMes(leads, new Set((vals ?? []).map((v) => v.deal_id as string)), inicio.slice(0, 7), "vorp", cfgRqa.valor)) {
+        // O Pipefácil traz o nome completo ("Vinícius Anastácio Ferreira"); o cadastro, o curto: vale o nome exato ou o mesmo primeiro e último nome.
+        const nomeLead = semAcento(lead.preVendas ?? "").split(/\s+/);
+        const candidatos = Array.from(perfilPorNome).filter(([nome]) => {
+          const p = nome.split(/\s+/);
+          return nome === nomeLead.join(" ") || (p.length > 1 && p[0] === nomeLead[0] && p[p.length - 1] === nomeLead[nomeLead.length - 1]);
+        });
+        const profileId = candidatos.length === 1 ? candidatos[0][1] : undefined;
+        if (!profileId) {
+          console.error("buscarComissoesNegocios: RQA sem BDR no cadastro:", lead.preVendas, lead.id);
+          continue;
+        }
+        itens.push({ profileId, id: lead.id, cliente: lead.empresa ?? lead.nome ?? null, data: new Date(lead.realizadaEm!).toLocaleDateString("en-CA", { timeZone: "America/Sao_Paulo" }), canal: lead.canal, valor });
+      }
+      rqaPorNegocio.set(negVorp.id, itens);
+    } catch (e) {
+      console.error("buscarComissoesNegocios: RQA indisponível:", e);
+    }
+  }
+
   return lista.map((n) => {
     const membrosN = (membros ?? []).filter((m) => m.negocio_id === n.id);
     const head = membrosN.find((m) => m.cargo === "head");
@@ -765,6 +806,14 @@ export async function buscarComissoesNegocios(supabase: SupabaseClient, ano: num
         pessoa.itens.push({ vendaId: "res:" + r.venda_id, data: inicio, cliente: r.cliente, papel, pct: Number(parte.pct), base: r.valor, valor, tipo: "restante", recebido: r.valor, mrr: null, tipoContrato: null, implantacao: null, primeiroContrato: false });
         porPessoa.set(parte.profile_id, pessoa);
       }
+    }
+
+    for (const q of rqaPorNegocio.get(n.id) ?? []) {
+      const pessoa = porPessoa.get(q.profileId) ?? { id: q.profileId, nome: nomePor.get(q.profileId) ?? "—", total: 0, pago: 0, porPapel: {}, itens: [] };
+      pessoa.total += q.valor;
+      pessoa.porPapel.bdr = (pessoa.porPapel.bdr ?? 0) + q.valor;
+      pessoa.itens.push({ vendaId: "rqa:" + q.id, data: q.data, cliente: q.cliente, papel: "bdr", pct: 0, base: q.valor, valor: q.valor, tipo: "rqa", canalRqa: q.canal, recebido: 0, mrr: null, tipoContrato: null, implantacao: null, primeiroContrato: false });
+      porPessoa.set(q.profileId, pessoa);
     }
 
     const pessoas = Array.from(porPessoa.values()).sort((a, b) => b.total - a.total);

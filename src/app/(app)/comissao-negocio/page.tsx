@@ -121,6 +121,9 @@ export default async function ComissaoNegocioPage(props: { searchParams: Promise
   // Confirmada vem do mesmo cálculo da comissão; aguardando, da lista do mês.
   const confirmadaEm = (slugs: string[]) =>
     dados.filter((d) => slugs.includes(d.slug)).reduce((s, d) => s + (d.pessoas.find((p) => p.id === user.id)?.itens.filter((i) => i.tipo === "recorrencia").reduce((t, i) => t + i.valor, 0) ?? 0), 0);
+  // A RQA aprovada também está na comissão do mês; o painel do SDR já a mostra à parte (pelo que o closer validou), então sai da conta de vendas.
+  const rqaEm = (slugs: string[]) =>
+    dados.filter((d) => slugs.includes(d.slug)).reduce((s, d) => s + (d.pessoas.find((p) => p.id === user.id)?.itens.filter((i) => i.tipo === "rqa").reduce((t, i) => t + i.valor, 0) ?? 0), 0);
   const slugsNaTela = dados.map((d) => d.slug);
   const comRecorrencia = slugsNaTela.filter((s) => NEGOCIOS_COM_RECORRENCIA.includes(s));
   const recorrenciaConfirmada = confirmadaEm(slugsNaTela);
@@ -142,12 +145,12 @@ export default async function ComissaoNegocioPage(props: { searchParams: Promise
         {preVendas.slug === "vorp" ? <ExplicacaoComissaoVorp /> : <ExplicacaoComissaoMatch papel="bdr" />}
         <PainelComissaoSdr
           reunioes={painel.reunioes}
-          comissaoVendas={comissaoVendas - confirmadaEm([preVendas.slug])}
+          comissaoVendas={comissaoVendas - confirmadaEm([preVendas.slug]) - rqaEm([preVendas.slug])}
           recorrencia={resumoRecorrencia(preVendas.slug)}
           carteira={carteira}
           atualizadoEm={painel.atualizadoEm}
           temRqa={temRqa(preVendas.slug)}
-          itens={dados.find((d) => d.slug === preVendas.slug)?.pessoas.find((p) => p.id === user.id)?.itens ?? []}
+          itens={dados.find((d) => d.slug === preVendas.slug)?.pessoas.find((p) => p.id === user.id)?.itens.filter((i) => i.tipo !== "rqa") ?? []}
           hoje={hoje}
           detectarPrepago={preVendas.slug === "vorp" ? "vorp" : preVendas.slug === "matchsales"}
         />
@@ -166,11 +169,11 @@ export default async function ComissaoNegocioPage(props: { searchParams: Promise
         <PainelComissaoSdr
           papel="closer"
           reunioes={null}
-          comissaoVendas={comissaoVendas - confirmadaEm([closerVorp.slug])}
+          comissaoVendas={comissaoVendas - confirmadaEm([closerVorp.slug]) - rqaEm([closerVorp.slug])}
           recorrencia={resumoRecorrencia(closerVorp.slug)}
           carteira={carteira}
           atualizadoEm={null}
-          itens={dados.find((d) => d.slug === closerVorp.slug)?.pessoas.find((p) => p.id === user.id)?.itens ?? []}
+          itens={dados.find((d) => d.slug === closerVorp.slug)?.pessoas.find((p) => p.id === user.id)?.itens.filter((i) => i.tipo !== "rqa") ?? []}
           hoje={hoje}
           detectarPrepago={closerVorp.slug === "vorp" ? "vorp" : closerVorp.slug === "matchsales"}
         />
@@ -489,10 +492,11 @@ export default async function ComissaoNegocioPage(props: { searchParams: Promise
                                   {i.tipo === "desagio" && " · deságio"}
                                   {i.tipo === "implantacao" && " · implantação acima de R$ 2.500"}
                                   {i.tipo === "recorrencia" && " · recorrência confirmada"}
+                                  {i.tipo === "rqa" && ` · RQA aprovada (${i.canalRqa === "outbound" ? "outbound" : "inbound"})`}
                                   {i.tipo === "restante" && " · restante de venda anterior"}
                                 </td>
                                 <td className="py-1 text-right">
-                                  {i.ajustado ? "valor definido" : `${i.pct.toLocaleString("pt-BR", { maximumFractionDigits: 2 })}% de ${moeda(i.base)}`}
+                                  {i.tipo === "rqa" ? "valor fixo" : i.ajustado ? "valor definido" : `${i.pct.toLocaleString("pt-BR", { maximumFractionDigits: 2 })}% de ${moeda(i.base)}`}
                                 </td>
                                 <td className="py-1 text-right text-stone-200">{moeda(i.valor)}</td>
                               </tr>
