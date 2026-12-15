@@ -7,7 +7,11 @@ export const VISAO_EXECUTIVA = new Set<string>([
   "ee440f2c-fc7f-42a0-b0e8-adf0ffc03192", // Guilherme Viana
 ]);
 
-const SECOES = ["/log-vendas", "/negocio", "/pace-negocio", "/esforco-3c", "/auditoria-comercial", "/compromissos", "/metas", "/tv", "/legado", "/login", "/auth"];
+/** Resumo de Comissões (pedido do Diretor, 2026-12-15): o Diretor, Alan e Guilherme Viana. É a única tela de comissão que a visão executiva abre. */
+const DIRETOR_ARTHUR = "57ea65cc-27c7-4e68-96ca-fd9b456fe121";
+export const podeVerResumoComissoes = (userId: string | null | undefined) => !!userId && (userId === DIRETOR_ARTHUR || VISAO_EXECUTIVA.has(userId));
+
+const SECOES = ["/resumo-comissoes", "/log-vendas", "/negocio", "/pace-negocio", "/esforco-3c", "/auditoria-comercial", "/compromissos", "/metas", "/tv", "/legado", "/login", "/auth"];
 
 /** Lista de páginas permitidas (o que não está aqui, inclusive tela nova, fica bloqueado). Pura. */
 export function rotaLiberadaVisaoExecutiva(pathname: string): boolean {
