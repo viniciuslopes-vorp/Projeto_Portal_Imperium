@@ -7,13 +7,14 @@ import { hojeBR } from "@/lib/data-br";
 import { podeVerArea } from "@/lib/permissoes-analista";
 import { VISAO_EXECUTIVA } from "@/lib/visao-executiva";
 import { vinculoCloser } from "@/lib/closer-negocio";
-import { ehGestorDeSdrs } from "@/lib/sdr-negocio";
+import { ehGestorDeSdrs, RQA_VALOR } from "@/lib/sdr-negocio";
 import { FiltroMultiplo } from "@/components/negocio/FiltroMultiplo";
-import { pagamentoDoMes, resumirRqa, situacaoDaRqa, bantPreenchidos, type SituacaoRqa, type ValidacaoGerente } from "@/lib/rqa";
+import { pagamentoDoMes, resumirRqa, type ValorRqa, situacaoDaRqa, bantPreenchidos, type SituacaoRqa, type ValidacaoGerente } from "@/lib/rqa";
 import { podeValidarRqa, salvarValidacaoRqa } from "./actions";
 import { COOKIE_NEGOCIO, NEGOCIO_COR, buscarNegociosVisiveis, negocioEmFoco, nomeEquipe } from "@/lib/negocios";
 import { CRM_POR_NEGOCIO } from "@/lib/integracoes/config";
 import type { AuditoriaGravada, LeadAuditoria, SituacaoReuniao } from "@/lib/integracoes/auditoria";
+import type { CanalPortal } from "@/lib/integracoes/config";
 
 export const dynamic = "force-dynamic";
 
@@ -403,7 +404,7 @@ export default async function AuditoriaComercialPage(props: { searchParams: Prom
           sp={searchParams}
           href={href}
           mesParam={mesParam}
-          valor={cfgRqa.valor}
+          valor={(l: LeadAuditoria) => RQA_VALOR[atual.slug]?.[l.canal as CanalPortal] ?? cfgRqa.valor}
           desde={cfgRqa.desde}
           gerente={gerenteRqa}
           indisponivel={rqaIndisponivel}
@@ -1143,7 +1144,7 @@ function AbaRqa({
   sp: Params;
   href: (m: Partial<Params>) => string;
   mesParam: string;
-  valor: number;
+  valor: ValorRqa;
   desde: string;
   gerente: Map<string, ValidacaoGerente>;
   indisponivel: boolean;
@@ -1163,6 +1164,7 @@ function AbaRqa({
     )
     .sort((a, b) => (b.realizadaEm ?? "").localeCompare(a.realizadaEm ?? ""));
   const r = resumirRqa(lista, gerente, valor);
+  const textoValores = RQA_VALOR[negocio] ? `${moeda(RQA_VALOR[negocio].outbound)} outbound / ${moeda(RQA_VALOR[negocio].inbound)} inbound` : moeda(typeof valor === "number" ? valor : 0);
   const pag = pagamentoDoMes(mesParam);
   const pagamento = `${pag.slice(8, 10)}/${pag.slice(5, 7)}`;
   const porBdr = new Map<string, LeadAuditoria[]>();
@@ -1191,11 +1193,11 @@ function AbaRqa({
         itens={[
           { rotulo: "Sem registro", valor: String(r.sem_registro), sub: r.sem_registro ? "acertar no Pipefácil" : "nenhuma pendência", dica: SITUACAO_RQA.sem_registro.dica },
           { rotulo: "BANT incompleto", valor: String(r.bantIncompleto), sub: "falta algum dos 4 campos", dica: "Faturamento, Cargo, Necessidade ou Timing vazio no lead." },
-          { rotulo: "Previsão", valor: moeda(r.previsao), sub: `${r.validada} validadas pelo closer × ${moeda(valor)}`, dica: "O que vem, pela validação do closer. Quem paga é o gerente." },
+          { rotulo: "Previsão", valor: moeda(r.previsao), sub: `${r.validada} validadas pelo closer · ${textoValores}`, dica: "O que vem, pela validação do closer. Quem paga é o gerente." },
           {
             rotulo: "Comissão oficial",
             valor: moeda(r.comissao),
-            sub: `${r.aprovadas} aprovadas pelo gerente × ${moeda(valor)} · paga em ${pagamento}`,
+            sub: `${r.aprovadas} aprovadas pelo gerente · ${textoValores} · paga em ${pagamento}`,
             dica: "Aprovadas pelo gerente comercial × valor da RQA. Paga no dia 15 do mês seguinte. Fica só nesta página (não entra na Comissão do mês).",
           },
         ]}

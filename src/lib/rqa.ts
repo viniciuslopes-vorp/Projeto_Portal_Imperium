@@ -49,9 +49,14 @@ export type ResumoRqa = {
   comissao: number;
 };
 
-export function resumirRqa(lista: LeadAuditoria[], gerente: Map<string, ValidacaoGerente>, valor: number): ResumoRqa {
+/** Valor da RQA: fixo, ou pelo lead (o valor muda com o canal). */
+export type ValorRqa = number | ((l: LeadAuditoria) => number);
+
+export function resumirRqa(lista: LeadAuditoria[], gerente: Map<string, ValidacaoGerente>, valor: ValorRqa): ResumoRqa {
+  const valorDe = (l: LeadAuditoria) => (typeof valor === "number" ? valor : valor(l));
   const conta = (s: SituacaoRqa) => lista.filter((l) => situacaoDaRqa(l) === s).length;
-  const aprovadas = lista.filter((l) => gerente.get(l.id)?.decisao === "aprovada").length;
+  const aprovadasLista = lista.filter((l) => gerente.get(l.id)?.decisao === "aprovada");
+  const aprovadas = aprovadasLista.length;
   const reprovadas = lista.filter((l) => gerente.get(l.id)?.decisao === "reprovada").length;
   const validada = conta("validada");
   return {
@@ -64,8 +69,8 @@ export function resumirRqa(lista: LeadAuditoria[], gerente: Map<string, Validaca
     aprovadas,
     reprovadas,
     semGerente: lista.length - aprovadas - reprovadas,
-    previsao: validada * valor,
-    comissao: aprovadas * valor,
+    previsao: lista.filter((l) => situacaoDaRqa(l) === "validada").reduce((s, l) => s + valorDe(l), 0),
+    comissao: aprovadasLista.reduce((s, l) => s + valorDe(l), 0),
   };
 }
 

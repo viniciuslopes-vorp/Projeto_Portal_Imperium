@@ -75,7 +75,7 @@ describe("RQA e no-show", () => {
     const r = resumirReunioes(leads, "Jorge Abudi", "vorp", 2026, 11);
     expect(r.noShow).toEqual({ qtd: 1, base: 3, pct: 1 / 3 });
     expect(r.realizadas).toHaveLength(3);
-    expect(r.rqa).toEqual({ validadas: 1, aguardando: 1, recusadas: 1, valorValidado: 20, valorAguardando: 10 });
+    expect(r.rqa).toEqual({ validadas: 1, aguardando: 1, recusadas: 1, valorValidado: 30, valorAguardando: 20 });
   });
   it("usa a data de Brasília (23h de 30/11 em BRT ainda é novembro)", () => {
     const r = resumirReunioes([lead({ realizadaEm: "2026-12-01T02:00:00Z", situacao: "realizada" })], "Jorge Abudi", "vorp", 2026, 11);

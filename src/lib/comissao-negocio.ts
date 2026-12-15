@@ -19,7 +19,7 @@
 // 10 / diretor 5; líder vendendo 15 / 10). O que a comissão exceder a margem é deságio
 // (executivo 20 / líder 15 / diretor 15; líder vendendo 20 / 20).
 //
-// Ainda NÃO modelado: BDR por SQL da Vorp (R$ 10 inbound / R$ 20 outbound; a
+// Ainda NÃO modelado: BDR por SQL da Vorp (R$ 20 inbound / R$ 30 outbound; a
 // validação fica para o fim do mês).
 import { buscarDecisoesRecorrencia, type DecisaoRecorrencia } from "@/lib/auditoria-comissao";
 import type { SupabaseClient } from "@supabase/supabase-js";
