@@ -10,7 +10,7 @@ import { vinculoCloser } from "@/lib/closer-negocio";
 import { ehGestorDeSdrs, RQA_VALOR } from "@/lib/sdr-negocio";
 import { FiltroMultiplo } from "@/components/negocio/FiltroMultiplo";
 import { pagamentoDoMes, resumirRqa, type ValorRqa, situacaoDaRqa, bantPreenchidos, type SituacaoRqa, type ValidacaoGerente } from "@/lib/rqa";
-import { podeValidarRqa, salvarValidacaoRqa } from "./actions";
+import { marcarRqaPaga, podeValidarRqa, salvarValidacaoRqa } from "./actions";
 import { COOKIE_NEGOCIO, NEGOCIO_COR, buscarNegociosVisiveis, negocioEmFoco, nomeEquipe } from "@/lib/negocios";
 import { CRM_POR_NEGOCIO } from "@/lib/integracoes/config";
 import type { AuditoriaGravada, LeadAuditoria, SituacaoReuniao } from "@/lib/integracoes/auditoria";
@@ -139,11 +139,14 @@ export default async function AuditoriaComercialPage(props: { searchParams: Prom
   const gerenteRqa = new Map<string, ValidacaoGerente>();
   let rqaIndisponivel = false;
   let podeValidar = false;
+  const pagamentosRqa = new Map<string, string>();
   let nomesPerfis: Record<string, string> = {};
   if (aba === "rqa" && veRqa) {
     const admin = createAdminClient();
     const { data: vals, error } = await admin.from("rqa_gerente").select("deal_id, decisao, observacao, atualizado_em, atualizado_por").eq("negocio_id", atual.id);
     if (error) rqaIndisponivel = true;
+    const { data: pagos, error: erroPagos } = await admin.from("rqa_pagamentos").select("deal_id, pago_em").eq("negocio_id", atual.id);
+    if (!erroPagos) for (const x of pagos ?? []) pagamentosRqa.set(x.deal_id as string, String(x.pago_em));
     for (const v of vals ?? []) gerenteRqa.set(v.deal_id, { decisao: v.decisao, observacao: v.observacao, atualizadoEm: v.atualizado_em, atualizadoPor: v.atualizado_por });
     podeValidar = !rqaIndisponivel && (await podeValidarRqa(supabase, user.id, eu.role, atual.id, atual.slug));
     const ids = Array.from(new Set(Array.from(gerenteRqa.values()).map((v) => v.atualizadoPor).filter((x): x is string => !!x)));
@@ -409,6 +412,8 @@ export default async function AuditoriaComercialPage(props: { searchParams: Prom
           gerente={gerenteRqa}
           indisponivel={rqaIndisponivel}
           podeValidar={podeValidar}
+          pagamentos={pagamentosRqa}
+          ehDiretor={eu.role === "diretor"}
           negocio={atual.slug}
           nomes={nomesPerfis}
         />
@@ -1135,6 +1140,8 @@ function AbaRqa({
   gerente,
   indisponivel,
   podeValidar,
+  pagamentos,
+  ehDiretor,
   negocio,
   nomes,
 }: {
@@ -1149,6 +1156,9 @@ function AbaRqa({
   gerente: Map<string, ValidacaoGerente>;
   indisponivel: boolean;
   podeValidar: boolean;
+  /** deal_id → data em que a comissão da RQA foi paga. */
+  pagamentos: Map<string, string>;
+  ehDiretor: boolean;
   negocio: string;
   nomes: Record<string, string>;
 }) {
@@ -1229,7 +1239,7 @@ function AbaRqa({
             <thead className="border-b border-imperium-line">
               <tr>
                 <th className={thClasse}>BDR</th>
-                {["Realizadas", "Validadas closer", "Não validadas", "Aguardando closer", "Sem registro", "BANT incompleto", "Aprovadas gerente", "Previsão", "Comissão oficial"].map((t) => (
+                {["Realizadas", "Validadas closer", "Não validadas", "Aguardando closer", "Sem registro", "BANT incompleto", "Aprovadas gerente", "Previsão", "Comissão oficial", "Pagamento"].map((t) => (
                   <th key={t} className={`${thClasse} text-right`}>
                     {t}
                   </th>
@@ -1253,6 +1263,28 @@ function AbaRqa({
                   <td className={`${tdClasse} text-right`}>{b.aprovadas}</td>
                   <td className={`${tdClasse} text-right`}>{moeda(b.previsao)}</td>
                   <td className={`${tdClasse} text-right font-semibold text-stone-100`}>{moeda(b.comissao)}</td>
+                  <td className={`${tdClasse} text-right`}>
+                    {(() => {
+                      const aprovadasDele = (porBdr.get(b.nome) ?? []).filter((l) => gerente.get(l.id)?.decisao === "aprovada");
+                      const pagas = aprovadasDele.filter((l) => pagamentos.has(l.id));
+                      if (aprovadasDele.length === 0) return <span className="text-stone-600">—</span>;
+                      if (pagas.length === aprovadasDele.length) {
+                        const dia = Array.from(new Set(pagas.map((l) => pagamentos.get(l.id)!))).sort().pop()!;
+                        return <span className="text-success-bright">pago em {dia.slice(8, 10)}/{dia.slice(5, 7)}</span>;
+                      }
+                      if (!ehDiretor || b.nome === "Sem BDR") return <span className="text-amber-300">a pagar</span>;
+                      return (
+                        <form action={marcarRqaPaga} className="inline">
+                          <input type="hidden" name="negocio" value={negocio} />
+                          <input type="hidden" name="mes" value={mesParam} />
+                          <input type="hidden" name="bdr" value={b.nome} />
+                          <button type="submit" className="rounded border border-imperium-line px-2 py-0.5 text-xs text-stone-200 hover:border-gold-bright hover:text-gold-bright">
+                            Marcar pago{pagas.length > 0 ? ` (faltam ${aprovadasDele.length - pagas.length})` : ""}
+                          </button>
+                        </form>
+                      );
+                    })()}
+                  </td>
                 </tr>
               ))}
             </tbody>
