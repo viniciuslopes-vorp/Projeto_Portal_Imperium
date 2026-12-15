@@ -31,6 +31,11 @@ export default async function ResumoComissoesPage(props: { searchParams: Promise
   const pagamento = `15/${seg.slice(5, 7)}/${seg.slice(0, 4)}`;
 
   const r = await buscarResumoComissoes(createAdminClient(), ano, mes);
+  // Só o que falta pagar: o que já foi pago sai de cada célula.
+  const aPagar = (l: (typeof r.linhas)[number], chave: string) => Math.max(0, (l.porEmpresa[chave] ?? 0) - (l.pagoEmpresa[chave] ?? 0));
+  const linhas = r.linhas.filter((l) => l.total - l.pago > 0.004);
+  const totalEmpresa = (chave: string) => linhas.reduce((s, l) => s + aPagar(l, chave), 0);
+  const totalAPagar = r.total - r.pago;
   const th = "px-3 py-2 text-right text-[10px] font-medium uppercase tracking-widest text-stone-500";
   const td = "px-3 py-2 text-right";
 
@@ -40,7 +45,7 @@ export default async function ResumoComissoesPage(props: { searchParams: Promise
         <div>
           <h1 className="font-display text-2xl text-gold-bright">Resumo de Comissões</h1>
           <p className="mt-1 text-sm text-stone-400">
-            {MESES[mes]} de {ano} · quanto cada pessoa recebe de cada empresa · pagamento em {pagamento}.
+            {MESES[mes]} de {ano} · o que falta pagar a cada pessoa, por empresa · pagamento em {pagamento}. O que já foi pago está descontado.
           </p>
         </div>
         <div className="flex items-center gap-2 text-sm">
@@ -53,19 +58,9 @@ export default async function ResumoComissoesPage(props: { searchParams: Promise
         </div>
       </div>
 
-      <div className="grid gap-3 sm:grid-cols-3">
-        <div className="rounded-lg border border-gold/40 bg-imperium-surface p-4">
-          <p className="text-[10px] uppercase tracking-widest text-stone-500">Total do mês</p>
-          <p className="mt-1 text-2xl font-semibold text-gold-bright">{moeda(r.total)}</p>
-        </div>
-        <div className="rounded-lg border border-imperium-line bg-imperium-surface p-4">
-          <p className="text-[10px] uppercase tracking-widest text-stone-500">Já pago</p>
-          <p className="mt-1 text-2xl font-semibold text-stone-100">{moeda(r.pago)}</p>
-        </div>
-        <div className="rounded-lg border border-imperium-line bg-imperium-surface p-4">
-          <p className="text-[10px] uppercase tracking-widest text-stone-500">A pagar</p>
-          <p className="mt-1 text-2xl font-semibold text-stone-100">{moeda(r.total - r.pago)}</p>
-        </div>
+      <div className="rounded-lg border border-gold/40 bg-imperium-surface p-4">
+        <p className="text-[10px] uppercase tracking-widest text-stone-500">A pagar em {pagamento}</p>
+        <p className="mt-1 text-2xl font-semibold text-gold-bright">{moeda(totalAPagar)}</p>
       </div>
 
       <section className="rounded-lg border border-imperium-line bg-imperium-surface p-4">
@@ -79,54 +74,39 @@ export default async function ResumoComissoesPage(props: { searchParams: Promise
                     {e.nome}
                   </th>
                 ))}
-                <th className={th}>Total</th>
-                <th className={th}>Já pago</th>
-                <th className={th}>A pagar</th>
+                <th className={th}>Total a pagar</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-imperium-line/60 text-stone-300">
-              {r.linhas.map((l) => (
+              {linhas.map((l) => (
                 <tr key={l.id}>
                   <td className="px-3 py-2 text-stone-100">{l.nome}</td>
                   {EMPRESAS_RESUMO.map((e) => (
                     <td key={e.chave} className={td}>
-                      {celula(l.porEmpresa[e.chave])}
+                      {celula(aPagar(l, e.chave))}
                     </td>
                   ))}
-                  <td className={`${td} font-semibold text-stone-100`}>{moeda(l.total)}</td>
-                  <td className={`${td} ${l.pago > 0.004 ? "text-success-bright" : ""}`}>{celula(l.pago)}</td>
                   <td className={`${td} font-semibold text-gold-bright`}>{moeda(l.total - l.pago)}</td>
                 </tr>
               ))}
-              {r.linhas.length === 0 && (
+              {linhas.length === 0 && (
                 <tr>
-                  <td colSpan={EMPRESAS_RESUMO.length + 4} className="px-3 py-4 text-stone-500">
-                    Nenhuma comissão neste mês.
+                  <td colSpan={EMPRESAS_RESUMO.length + 2} className="px-3 py-4 text-stone-500">
+                    Nada a pagar neste mês.
                   </td>
                 </tr>
               )}
             </tbody>
-            {r.linhas.length > 0 && (
+            {linhas.length > 0 && (
               <tfoot className="border-t border-imperium-line font-semibold text-stone-100">
                 <tr>
                   <td className="px-3 py-2">Total</td>
                   {EMPRESAS_RESUMO.map((e) => (
                     <td key={e.chave} className={td}>
-                      {moeda(r.porEmpresa[e.chave].total)}
+                      {moeda(totalEmpresa(e.chave))}
                     </td>
                   ))}
-                  <td className={td}>{moeda(r.total)}</td>
-                  <td className={td}>{moeda(r.pago)}</td>
-                  <td className={`${td} text-gold-bright`}>{moeda(r.total - r.pago)}</td>
-                </tr>
-                <tr className="text-stone-400">
-                  <td className="px-3 py-2 font-normal">Já pago</td>
-                  {EMPRESAS_RESUMO.map((e) => (
-                    <td key={e.chave} className={`${td} font-normal`}>
-                      {celula(r.porEmpresa[e.chave].pago)}
-                    </td>
-                  ))}
-                  <td colSpan={3} />
+                  <td className={`${td} text-gold-bright`}>{moeda(totalAPagar)}</td>
                 </tr>
               </tfoot>
             )}
@@ -135,7 +115,7 @@ export default async function ResumoComissoesPage(props: { searchParams: Promise
         <ul className="mt-3 space-y-1 text-xs text-stone-500">
           <li>A parte de CRM das vendas da Acrópole (Bamex, Penner) é paga pela Match Sales e está na coluna Galácticos.</li>
           <li>Acrópole inclui as RQAs aprovadas pelo gerente comercial no mês.</li>
-          <li>Maximus Energy vem da primeira fatura da Sunne e não tem registro de pagamento no Senatus: aparece sempre como a pagar.</li>
+          <li>Maximus Energy vem da primeira fatura da Sunne e não tem registro de pagamento no Senatus: aparece sempre inteira.</li>
           {r.energiaIndisponivel && <li className="text-amber-300">Maximus Energy indisponível agora (Sunne não respondeu): a coluna está zerada.</li>}
         </ul>
       </section>
