@@ -5,6 +5,7 @@ import NoticiasCompactas from "@/components/ui/NoticiasCompactas";
 import CampanhasCompactas from "@/components/ui/CampanhasCompactas";
 import SidebarRight from "@/components/ui/SidebarRight";
 import SidebarRightGate from "@/components/ui/SidebarRightGate";
+import { COOKIE_LATERAL_RECOLHIDA } from "@/lib/lateral-direita";
 import UserMenu from "@/components/ui/UserMenu";
 import NegocioSwitcher from "@/components/ui/NegocioSwitcher";
 import { nomeEquipe, buscarNegociosVisiveis, negocioEmFoco, veConsolidado, visualEfetivo, modoEfetivo, COOKIE_NEGOCIO, COOKIE_VISUAL, COOKIE_MODO, MODO_AUTO, VISUAL_AUTO } from "@/lib/negocios";
@@ -441,7 +442,7 @@ export default async function AppLayout({ children }: { children: React.ReactNod
         <div className="flex flex-1">
           <div className="min-w-0 flex-1">{children}</div>
           {user && mostraSidebarPapel && mostraSidebarRight && (
-            <SidebarRightGate>
+            <SidebarRightGate recolhidaInicial={cookieStore.get(COOKIE_LATERAL_RECOLHIDA)?.value === "1"}>
               <SidebarRight userId={previewPessoa?.id ?? user.id} />
             </SidebarRightGate>
           )}
