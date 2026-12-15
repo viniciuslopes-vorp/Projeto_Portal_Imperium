@@ -99,9 +99,10 @@ export default async function ComissaoEquipeAcropolePage(props: { searchParams: 
                               {i.crm && " · parte de CRM (Match Sales paga)"}
                               {i.tipo === "implantacao" && " · implantação"}
                               {i.tipo === "recorrencia" && " · recorrência confirmada"}
+                              {i.tipo === "rqa" && ` · RQA aprovada (${i.canalRqa === "outbound" ? "outbound" : "inbound"})`}
                               {i.tipo === "restante" && " · restante de venda anterior"}
                             </td>
-                            <td className="py-1 text-right">{i.ajustado ? "valor definido" : `${i.pct.toLocaleString("pt-BR", { maximumFractionDigits: 2 })}% de ${moeda(i.base)}`}</td>
+                            <td className="py-1 text-right">{i.tipo === "rqa" ? "valor fixo" : i.ajustado ? "valor definido" : `${i.pct.toLocaleString("pt-BR", { maximumFractionDigits: 2 })}% de ${moeda(i.base)}`}</td>
                             <td className="py-1 text-right text-stone-200">{moeda(i.valor)}</td>
                           </tr>
                         ))}

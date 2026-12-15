@@ -24,13 +24,8 @@ import { hojeBR } from "@/lib/data-br";
 /** Cargos de pré-vendas no negócio (quem agenda reunião). */
 export const CARGOS_PRE_VENDAS = ["sdr", "bdr", "pre_vendas"];
 
-/**
- * Valor de cada RQA validada, por canal do lead. Vorp: R$ 30 no outbound e R$ 20 no inbound (Diretor,
- * 2026-12-15; antes 20 e 10). Referido e Eventos pagam como inbound. A Auditoria → RQA usa os mesmos valores.
- */
-export const RQA_VALOR: Record<string, Record<CanalPortal, number>> = {
-  vorp: { outbound: 30, inbound: 20, indicacao: 20, eventos: 20 },
-};
+import { RQA_VALOR } from "@/lib/rqa";
+export { RQA_VALOR };
 
 /**
  * SDRs que também ajudam na gestão dos outros SDRs (pedido do Diretor, 2026-11-24): além da visão de pré-vendas, veem o

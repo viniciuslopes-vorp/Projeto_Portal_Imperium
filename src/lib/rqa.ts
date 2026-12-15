@@ -5,6 +5,15 @@
 // do mês seguinte; a previsão (validadas pelo closer × valor) só mostra o que vem. Fica só nesta página:
 // não entra na Comissão do mês.
 import type { LeadAuditoria } from "@/lib/integracoes/auditoria";
+import type { CanalPortal } from "@/lib/integracoes/config";
+
+/**
+ * Valor de cada RQA validada, por canal do lead. Vorp: R$ 30 no outbound e R$ 20 no inbound (Diretor,
+ * 2026-12-15; antes 20 e 10). Referido e Eventos pagam como inbound. A Auditoria → RQA usa os mesmos valores.
+ */
+export const RQA_VALOR: Record<string, Record<CanalPortal, number>> = {
+  vorp: { outbound: 30, inbound: 20, indicacao: 20, eventos: 20 },
+};
 
 export type SituacaoRqa = "validada" | "nao_validada" | "aguardando" | "sem_registro";
 export type DecisaoGerente = "aprovada" | "reprovada";
@@ -78,4 +87,14 @@ export function resumirRqa(lista: LeadAuditoria[], gerente: Map<string, Validaca
 export function pagamentoDoMes(mes: string): string {
   const [a, m] = mes.split("-").map(Number);
   return m === 12 ? `${a + 1}-01-15` : `${a}-${String(m + 1).padStart(2, "0")}-15`;
+}
+
+
+const dataBR = (iso: string | null) => (iso ? new Date(iso).toLocaleDateString("en-CA", { timeZone: "America/Sao_Paulo" }) : null);
+
+/** RQAs aprovadas pelo gerente cuja reunião foi realizada no mês (AAAA-MM), com o valor pelo canal do lead (pura). */
+export function rqasAprovadasDoMes(leads: LeadAuditoria[], aprovadas: Set<string>, mes: string, slug: string, padrao = 30) {
+  return leads
+    .filter((l) => l.agendadaEm && l.realizadaEm && aprovadas.has(l.id) && dataBR(l.realizadaEm)?.slice(0, 7) === mes)
+    .map((l) => ({ lead: l, valor: RQA_VALOR[slug]?.[l.canal as CanalPortal] ?? padrao }));
 }
