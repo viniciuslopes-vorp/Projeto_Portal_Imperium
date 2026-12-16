@@ -1,14 +1,13 @@
 // Log de Vendas: toda venda de todos os negócios, uma linha por venda, com quem fez e quanto entrou.
 // Acrópole, Galácticos e Finance vêm da tabela vendas; o Matri também, mas com uma linha por papel (juntamos aqui);
-// o Energy não usa a tabela: vem dos fechados na Sunne e dos Ganhos do Pipefácil que não estão na Sunne.
+// o Energy não usa a tabela: vem só das contas validadas (fechadas) na Sunne.
 // Só leitura, com o cliente de serviço: a página confere antes que é o Diretor.
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { buscarAReceber, recebidoNaVenda, type AReceber } from "@/lib/comissao-a-receber";
 import { CRM_POR_NEGOCIO } from "@/lib/integracoes/config";
 import { dataBR } from "@/lib/integracoes/realizado";
 import { casarLeads, ehOMesmoLead, type IdentidadeLead } from "@/lib/identidade";
-import { casarCanais } from "@/lib/energy-canais";
-import { consolidarGanhosEnergy, ganhosDoMes } from "@/lib/recebido-crm";
+import { consolidarGanhosEnergy } from "@/lib/recebido-crm";
 import { PRODUTO_KWH, redeSunneEmCache, vendedoresSunne, type SunneDeal, type SunneVendedor } from "@/lib/sunne";
 
 export type VendaLog = {
@@ -178,9 +177,8 @@ export type LeadEnergy = {
 };
 
 /**
- * Energy: um fechado na Sunne (ou Ganho do Pipefácil fora da Sunne) por linha, com a mesma conta do Recebido do Mural,
- * mês a mês. A Sunne não entrega o nome do cliente ao portal: ele só aparece quando o negócio casa com um lead do
- * Pipefácil (pura).
+ * Energy: uma conta validada na Sunne por linha, com a mesma conta do Recebido do Mural. O Pipefácil só empresta o nome
+ * do cliente; lead ganho lá não é venda (pura).
  */
 export function linhasDoEnergy(
   deals: SunneDeal[],
@@ -188,19 +186,12 @@ export function linhasDoEnergy(
   vendedores: ReadonlyMap<string, SunneVendedor>,
   empresa: Empresa,
   negocioId: string,
-  stagesGanho: string[],
   nomeCrm: (userId: string | null) => string | null,
 ): VendaLog[] {
-  const ganhos = ganhosDoMes(leads, stagesGanho, "0000-01-01", "9999-12-31");
-  const temTelefone = leads.some((l) => !!l.telefone_hash);
-  // Sem a Sunne não há com o que casar, e o Pipefácil entra inteiro. Com ela, mas sem telefone para casar, o Pipefácil
-  // fica de fora para a mesma venda não aparecer duas vezes.
-  const casados = deals.length === 0 ? new Set<string>() : temTelefone ? casarCanais(deals, leads, "").leadsCasados : null;
   const fechados = deals.filter((d) => d.product === PRODUTO_KWH && d.isClosed && !d.isLost && d.closedAt);
-  const meses = new Set([...fechados.map((d) => dataBR(d.closedAt as string).slice(0, 7)), ...ganhos.map((g) => g.data.slice(0, 7))]);
+  const meses = new Set(fechados.map((d) => dataBR(d.closedAt as string).slice(0, 7)));
 
   const dealPor = new Map(fechados.map((d) => [d.id, d]));
-  const leadPor = new Map(leads.map((l) => [l.deal_id, l]));
   const leadDaSunne = (d: SunneDeal) => {
     const id = d.identidade;
     if (!id?.telefoneHash) return undefined;
@@ -210,9 +201,9 @@ export function linhasDoEnergy(
   return Array.from(meses).flatMap((mes) => {
     const [ano, m] = mes.split("-").map(Number);
     const proximo = m === 12 ? `${ano + 1}-01-01` : `${ano}-${String(m + 1).padStart(2, "0")}-01`;
-    return consolidarGanhosEnergy(deals, ganhos, casados, negocioId, `${mes}-01`, proximo).flatMap((g): VendaLog[] => {
+    return consolidarGanhosEnergy(deals, negocioId, `${mes}-01`, proximo).flatMap((g): VendaLog[] => {
       const sunne = dealPor.get(g.id);
-      const lead = sunne ? leadDaSunne(sunne) : leadPor.get(g.id);
+      const lead = sunne ? leadDaSunne(sunne) : undefined;
       const v = sunne ? vendedores.get(sunne.organizationId) : undefined;
       const vendedor = sunne ? v?.pessoa ?? v?.nome ?? null : nomeCrm(lead?.responsavel_user_id ?? null);
       if (vendedor && FORA_DO_LOG_ENERGY.some((n) => semAcento(vendedor).startsWith(semAcento(n)))) return [];
@@ -227,7 +218,7 @@ export function linhasDoEnergy(
         valor: g.valor,
         base: "estimado",
         mrr: null,
-        detalhes: [...(kwh !== null ? [`${kwh.toLocaleString("pt-BR")} kWh`] : []), sunne ? "fechado na Sunne" : "Ganho no Pipefácil, fora da Sunne"],
+        detalhes: [...(kwh !== null ? [`${kwh.toLocaleString("pt-BR")} kWh`] : []), "fechado na Sunne"],
         alertas: [],
         nota: null,
       }];
@@ -339,9 +330,9 @@ export async function buscarLogDeVendas(
         vendedores = vendedoresSunne(rede.organizacoes, perfis);
       } catch (e) {
         console.error("Log de Vendas sem a Sunne:", e);
-        avisos.push("A Sunne não respondeu agora: do Energy aparecem só os Ganhos do Pipefácil. Atualize a página daqui a pouco.");
+        avisos.push("A Sunne não respondeu agora: as vendas do Energy ficaram de fora. Atualize a página daqui a pouco.");
       }
-      vendas.push(...linhasDoEnergy(deals, leads, vendedores, empresa, n.id as string, CRM_POR_NEGOCIO[slug].stagesGanhoVenda, crm));
+      vendas.push(...linhasDoEnergy(deals, leads, vendedores, empresa, n.id as string, crm));
     }
   }
   return { vendas, empresas, avisos };

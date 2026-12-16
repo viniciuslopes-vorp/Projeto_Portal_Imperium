@@ -179,7 +179,7 @@ export function MuralEnergiaHead({ painel, equipe, cor, mesLabel, mesAtual }: { 
       <FunilEnergiaCard funil={painel.time.funil} titulo="Funil do time no mês" cor={cor} />
       <TabelaTime pessoas={painel.pessoas} />
       <p className="text-[11px] text-stone-500">
-        Faturamento do time aqui = contas ganhas na Sunne. O recebido oficial do negócio (Dashboard) inclui também ganhos do Pipefácil que não estão na Sunne.
+        Venda no Energy é só a conta validada no portal da Sunne.
       </p>
     </div>
   );
