@@ -435,7 +435,6 @@ describe("Energy (funil Inside Sales do Pipefácil da Sunne)", () => {
       "Reunião Realizada",
       "Aguardando Assinatura",
       "Validação Comercial",
-      "Ganho",
     ]);
     expect(f.etapas.every((e) => e.meta === null && e.conversaoMeta === null)).toBe(true);
     expect(funilUnicoDoNegocio("vorp")).toBeNull();

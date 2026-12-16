@@ -135,7 +135,8 @@ export function funilUnicoDoNegocio(slug: string): FunilDoCanal | null {
   return {
     canal: "outbound",
     titulo: unico.titulo,
-    etapas: unico.etapas.map((e) => ({ chave: e.chave, label: e.label, meta: null, conversaoMeta: null, realizado: null })),
+    // O "Ganho" do Pipefácil não aparece: ganho no Energy é só a conta validada na Sunne.
+    etapas: unico.etapas.filter((e) => e.chave !== "is_ganho").map((e) => ({ chave: e.chave, label: e.label, meta: null, conversaoMeta: null, realizado: null })),
   };
 }
 

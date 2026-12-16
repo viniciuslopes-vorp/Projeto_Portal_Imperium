@@ -8,7 +8,6 @@ export default function ContasSunne({
   contas,
   cor,
   mesLabel,
-  consolidado,
   lidoEm,
 }: {
   contas: FunilContasSunne;
@@ -113,12 +112,6 @@ export default function ContasSunne({
               </tbody>
             </table>
           </div>
-          {consolidado && (
-            <p className="mt-2 text-[11px] text-stone-500">
-              Vendas consolidadas: <span className="text-stone-100">{num(contas.ganho + consolidado.ganhosPipefacilSemSunne)}</span> ({num(contas.ganho)} fechadas na Sunne +{" "}
-              {num(consolidado.ganhosPipefacilSemSunne)} ganhas no Pipefácil sem negócio na Sunne). {num(consolidado.casados)} negócios da Sunne casaram com leads do Pipefácil por nome e telefone.
-            </p>
-          )}
         </div>
       )}
 

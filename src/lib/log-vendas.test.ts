@@ -65,17 +65,16 @@ describe("log de vendas: Energy", () => {
   };
 
   it("mostra o vendedor da Sunne e o valor estimado", () => {
-    const [l] = linhasDoEnergy([deal], [], new Map([["org", { nome: "Org", profileId: "jorge", pessoa: "Jorge" }]]), empresa, "e", ["ganho"], nomes.crm);
+    const [l] = linhasDoEnergy([deal], [], new Map([["org", { nome: "Org", profileId: "jorge", pessoa: "Jorge" }]]), empresa, "e", nomes.crm);
     expect(l).toMatchObject({ data: "2026-11-20", closers: ["Jorge"], valor: 400, base: "estimado" });
   });
 
   it("deixa de fora as vendas de quem não é do time", () => {
-    expect(linhasDoEnergy([], [lead], new Map(), empresa, "e", ["ganho"], () => "Jardel Soares")).toEqual([]);
+    expect(linhasDoEnergy([deal], [], new Map([["org", { nome: "Org", profileId: "x", pessoa: "Jardel Soares" }]]), empresa, "e", nomes.crm)).toEqual([]);
   });
 
-  it("sem a Sunne, mostra os Ganhos do Pipefácil", () => {
-    const [l] = linhasDoEnergy([], [lead], new Map(), empresa, "e", ["ganho"], nomes.crm);
-    expect(l).toMatchObject({ cliente: "Padaria", closers: ["Jorge"], base: "estimado" });
+  it("lead ganho no Pipefácil não é venda, nem quando a Sunne não responde", () => {
+    expect(linhasDoEnergy([], [lead], new Map(), empresa, "e", nomes.crm)).toEqual([]);
   });
 });
 
