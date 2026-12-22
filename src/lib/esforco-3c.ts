@@ -146,6 +146,8 @@ export type PainelEsforco = {
   porPessoaDiaLista: PorDiaLista;
   /** Horário (HH:MM:SS, Brasília) da primeira tentativa de cada pré-vendas em cada dia (mesma atribuição da tabela por pré-vendas). */
   primeiraPorPessoaDia: Record<string, Record<string, string>>;
+  /** Horário da última, com a mesma regra da primeira. */
+  ultimaPorPessoaDia: Record<string, Record<string, string>>;
   porDiagnostico: { id: string; nome: string; nota: string; ligacoes: number }[];
   porAgente: { agente: string; alos: number; conexoes: number; conversoes: number; dmc: number; faladoTotal: number; faladoMedio: number; faladoMediano: number }[];
   porCampanha: ({ campanha: string } & Contagem)[];
@@ -154,6 +156,8 @@ export type PainelEsforco = {
   porMotivoFalha: { nome: string; ligacoes: number }[];
   porQualificacao: { nome: string; ligacoes: number }[];
   qualificacaoConexoes: { nome: string; ligacoes: number }[];
+  /** O que o pré-vendas marcou na tela de qualificação em cada alô (a soma é o total de alôs), e por pré-vendas. */
+  qualificacaoAlos: { nome: string; ligacoes: number; porPessoa: Record<string, number> }[];
   /** Opções dos filtros (do período, antes de filtrar, para não sumirem ao marcar uma). */
   opcoes: { agentes: string[]; campanhas: string[]; listas: string[] };
 };
@@ -164,6 +168,8 @@ function mediana(v: number[]): number {
   const m = s.length >> 1;
   return Math.round(s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2);
 }
+
+export const SEM_QUALIFICACAO = "Sem qualificação";
 
 function somarDias(dia: string, n: number): string {
   const d = new Date(`${dia}T12:00:00Z`);
@@ -201,11 +207,21 @@ export function origemDaLista(slug: string, lista: string | null): string | null
  * leva o nome de quem a trabalha), mesmo quando outro pré-vendas atende; alô e conexão são de quem atendeu. É a
  * regra do funil do Dashboard (tentativas por campanha, alôs e conexões por agente: integracoes/tresc.ts).
  * Sem filtro de pré-vendas, tudo conta; com filtro, as tentativas das campanhas deles e o que eles atenderam.
+ *
+ * Primeira e última ligação: com `horasLogadas` (de horasLogadasPorPessoa), a discagem da campanha só conta na hora
+ * em que o dono estava no discador, e a ligação que ele atendeu conta sempre. Sem isso, quando outro pré-vendas
+ * trabalha a campanha dele, o horário do outro aparecia como sendo dele (21/12/2026).
  */
-export function agregar(slug: string, ligacoes: Ligacao[], de: string, ate: string, filtro: Filtro, segundosConexao: number): PainelEsforco {
+export function agregar(slug: string, ligacoes: Ligacao[], de: string, ate: string, filtro: Filtro, segundosConexao: number, horasLogadas?: Set<string>): PainelEsforco {
   const ordenar = (xs: (string | null)[]) => Array.from(new Set(xs.filter((x): x is string => !!x))).sort((a, b) => a.localeCompare(b, "pt-BR"));
+  // Quem não atendeu ninguém no período não aparece como agente: o nome vem do mapa de campanhas da B.U., senão as
+  // tentativas dele ficavam "sem pré-vendas" e ele sumia do filtro.
+  const queAtenderam = ordenar(ligacoes.map((l) => l.agente));
+  const semAlo = Object.keys(TRESC_POR_NEGOCIO[slug]?.campanhas ?? {}).filter(
+    (n) => !queAtenderam.some((a) => normal(a) === normal(n)) && ligacoes.some((l) => donoDaCampanha(l.campanha, [...queAtenderam, n]) === n),
+  );
   const opcoes = {
-    agentes: ordenar(ligacoes.map((l) => l.agente)),
+    agentes: ordenar([...queAtenderam, ...semAlo]),
     campanhas: ordenar(ligacoes.map((l) => l.campanha)),
     listas: ordenar(ligacoes.map((l) => l.lista)),
   };
@@ -230,6 +246,17 @@ export function agregar(slug: string, ligacoes: Ligacao[], de: string, ate: stri
   const porPessoaDia: Record<string, Record<string, number>> = {};
   const porPessoaDiaLista: PorDiaLista = {};
   const primeira: Record<string, Record<string, string>> = {};
+  const ultima: Record<string, Record<string, string>> = {};
+  const marcarHorario = (quem: string, dia: string, hora: string) => {
+    if (!hora) return;
+    const p = (primeira[quem] ??= {});
+    const u = (ultima[quem] ??= {});
+    if (!p[dia] || hora < p[dia]) p[dia] = hora;
+    if (!u[dia] || hora > u[dia]) u[dia] = hora;
+  };
+  // Horas em que cada um estava no discador: as medidas pelo 3C e aquelas em que ele atendeu alguém.
+  const noDiscador = horasLogadas ? new Set(horasLogadas) : null;
+  if (noDiscador) for (const l of ligacoes) if (l.agente && ehAlo(l)) noDiscador.add(chaveHora(l.agente, l.data));
   const diag = new Map(DIAGNOSTICO.map((d) => [d.id, { ...d, ligacoes: 0 }]));
   const agentes = new Map<string, { agente: string; alos: number; conexoes: number; conversoes: number; dmc: number; faladoTotal: number; falados: number[] }>();
   const campanhas = new Map<string, { campanha: string } & Contagem>();
@@ -238,6 +265,7 @@ export function agregar(slug: string, ligacoes: Ligacao[], de: string, ate: stri
   const falhas = new Map<string, number>();
   const qualif = new Map<string, number>();
   const qualifCon = new Map<string, number>();
+  const qualifAlo = new Map<string, { nome: string; ligacoes: number; porPessoa: Record<string, number> }>();
   const falados: number[] = [];
   const mais = (m: Map<string, number>, k: string) => m.set(k, (m.get(k) ?? 0) + 1);
 
@@ -304,9 +332,7 @@ export function agregar(slug: string, ligacoes: Ligacao[], de: string, ate: stri
         const doDono = (porPessoaDia[dono] ??= {});
         doDono[dia] = (doDono[dia] ?? 0) + 1;
         celula(dono).ligacoes++;
-        const hora = l.data.slice(11, 19);
-        const doQuem = (primeira[dono] ??= {});
-        if (hora && (!doQuem[dia] || hora < doQuem[dia])) doQuem[dia] = hora;
+        if (!noDiscador || noDiscador.has(chaveHora(dono, l.data))) marcarHorario(dono, dia, l.data.slice(11, 19));
       }
       diag.get(categoriaDoDiscador(l))!.ligacoes++;
       mais(status, l.statusNome);
@@ -322,8 +348,16 @@ export function agregar(slug: string, ligacoes: Ligacao[], de: string, ate: stri
         if (con) f.conexoes++;
       }
     }
+    if (alo && l.agente && noDiscador) marcarHorario(l.agente, dia, l.data.slice(11, 19));
+    if (alo) {
+      const nome = l.qualificacao ?? SEM_QUALIFICACAO;
+      const q = qualifAlo.get(nome) ?? { nome, ligacoes: 0, porPessoa: {} };
+      q.ligacoes++;
+      if (atendeu) q.porPessoa[atendeu] = (q.porPessoa[atendeu] ?? 0) + 1;
+      qualifAlo.set(nome, q);
+    }
     if (atendida && l.qualificacao) mais(qualif, l.qualificacao);
-    if (con) mais(qualifCon, l.qualificacao ?? "Sem qualificação");
+    if (con) mais(qualifCon, l.qualificacao ?? SEM_QUALIFICACAO);
   }
   totais.faladoMedio = totais.alos > 0 ? Math.round(totais.faladoTotal / totais.alos) : 0;
   totais.faladoMediano = mediana(falados);
@@ -342,12 +376,14 @@ export function agregar(slug: string, ligacoes: Ligacao[], de: string, ate: stri
     tentativasPorPessoaDia: porPessoaDia,
     porPessoaDiaLista,
     primeiraPorPessoaDia: primeira,
+    ultimaPorPessoaDia: ultima,
     porCampanha: Array.from(campanhas.values()).sort((a, b) => b.ligacoes - a.ligacoes),
     porLista: Array.from(listas.values()).sort((a, b) => b.conexoes - a.conexoes || b.ligacoes - a.ligacoes),
     porStatus: lista(status),
     porMotivoFalha: lista(falhas),
     porQualificacao: lista(qualif),
     qualificacaoConexoes: lista(qualifCon),
+    qualificacaoAlos: Array.from(qualifAlo.values()).sort((a, b) => b.ligacoes - a.ligacoes || a.nome.localeCompare(b.nome, "pt-BR")),
     opcoes,
   };
 }
@@ -484,8 +520,8 @@ export async function buscarLigacoes(slug: string, de: string, ate: string, hoje
 // soma tempo nenhum. Tempo logado no discador = esperando + falando (o pós-ligação fica à parte); tempo
 // ativo = logado + pós-ligação, a conta do painel antigo.
 
-/** Uma linha por agente, campanha e hora: `dia` é a data (Brasília) da hora medida. */
-export type LinhaAtividade = { agenteId: number | null; agente: string | null; dia: string; esperando: number; falando: number; pos: number };
+/** Uma linha por agente, campanha e hora: `dia` é a data e `hora` a hora ("09"), de Brasília, da medição. */
+export type LinhaAtividade = { agenteId: number | null; agente: string | null; dia: string; hora?: string; campanhaId?: number; esperando: number; falando: number; pos: number };
 export type Atividade = { esperando: number; falando: number; pos: number; logado: number; ativo: number };
 
 export function somarAtividade(linhas: LinhaAtividade[], agentes: Set<number> | null): Atividade {
@@ -497,6 +533,16 @@ export function somarAtividade(linhas: LinhaAtividade[], agentes: Set<number> | 
     t.pos += l.pos;
   }
   return { ...t, logado: t.esperando + t.falando, ativo: t.esperando + t.falando + t.pos };
+}
+
+/** Pré-vendas e hora: "Jorge Abudi|2026-12-21 09" (data no formato do 3C, "2026-12-21 09:44:38"). */
+const chaveHora = (nome: string, data: string) => `${nome}|${data.slice(0, 13)}`;
+
+/** Horas em que cada pré-vendas esteve no discador (esperando ou falando), para a primeira e a última ligação. */
+export function horasLogadasPorPessoa(linhas: LinhaAtividade[]): Set<string> {
+  const r = new Set<string>();
+  for (const l of linhas) if (l.agente && l.hora && l.esperando + l.falando > 0) r.add(chaveHora(l.agente, `${l.dia} ${l.hora}`));
+  return r;
 }
 
 const cacheAtividade = new Map<string, { ate: number; linhas: LinhaAtividade[] }>();
@@ -520,7 +566,7 @@ export async function buscarAtividade(slug: string, de: string, ate: string, hoj
       const ag = l.agent as { id?: unknown } | undefined;
       const s = (v: unknown) => segundos(typeof v === "string" ? v : null);
       const nome = (l.agent as { name?: unknown } | undefined)?.name;
-      return { agenteId: Number(ag?.id) || null, agente: texto(nome), dia: String(l.date ?? "").slice(0, 10), esperando: s(l.idle), falando: s(l.speaking), pos: s(l.acw) };
+      return { agenteId: Number(ag?.id) || null, agente: texto(nome), dia: String(l.date ?? "").slice(0, 10), hora: String(l.date ?? "").slice(11, 13), campanhaId: id, esperando: s(l.idle), falando: s(l.speaking), pos: s(l.acw) };
     });
   };
   for (let i = 0; i < ids.length; i += PARALELO) for (const lote of await Promise.all(ids.slice(i, i + PARALELO).map(umaCampanha))) linhas.push(...lote);
@@ -628,4 +674,77 @@ export async function buscarAtividadeHistorico(slug: string, de: string, hoje: s
   const linhas: LinhaAtividade[] = [];
   for (const [ini, fim] of mesesDoPeriodo(de, hoje)) linhas.push(...(await buscarAtividade(slug, ini, fim, hoje, campanhas)));
   return linhas;
+}
+
+// ---------------------------------------------------------------- resumo do período (topo da aba)
+
+/** Uma linha do resumo: um pré-vendas no período ou um dia. Horários em segundos desde a meia-noite. */
+export type LinhaResumo = {
+  chave: string;
+  esperando: number;
+  falando: number;
+  /** Dias com tempo logado (para a média por dia). */
+  dias: number;
+  primeira: number | null;
+  ultima: number | null;
+  ligacoes: number;
+  alos: number;
+  conexoes: number;
+  agendamentos: number;
+};
+
+const mediaHora = (v: number[]) => (v.length ? Math.round(v.reduce((a, b) => a + b, 0) / v.length) : null);
+
+/**
+ * O período por pré-vendas e por dia. Tempo e agendamentos vêm de `tempo` (null quando o 3C não respondeu ou quando
+ * o filtro não divide o tempo); os agendamentos de cada dia, de `agendamentosPorDia` (o time inteiro ou os escolhidos).
+ * Por pré-vendas, primeira e última são a média dos dias em que ele discou; por dia, a mais cedo e a mais tarde de
+ * todos. Os dias são os úteis, mais o fim de semana com alguma coisa.
+ */
+export function montarResumo(painel: PainelEsforco, tempo: TempoPorPessoaDia | null, agendamentosPorDia: Map<string, number>): { pessoas: LinhaResumo[]; dias: LinhaResumo[] } {
+  const periodo = painel.porDia.map((d) => d.dia);
+  const nomes = painel.porPreVendas.filter((p) => p.temDono).map((p) => p.nome);
+  // Quem logou ou agendou no período sem nenhuma ligação também aparece.
+  for (const [nome, dias] of Object.entries(tempo ?? {})) if (!nomes.includes(nome) && periodo.some((d) => dias[d])) nomes.push(nome);
+  const horarios = (m: Record<string, Record<string, string>>, nome: string) => periodo.flatMap((d) => (m[nome]?.[d] ? [segundosDoDia(m[nome][d])] : []));
+
+  const pessoas = nomes
+    .sort((a, b) => a.localeCompare(b, "pt-BR"))
+    .map((nome): LinhaResumo => {
+      const pv = painel.porPreVendas.find((p) => p.nome === nome);
+      const t = periodo.flatMap((d) => (tempo?.[nome]?.[d] ? [tempo[nome][d]] : []));
+      return {
+        chave: nome,
+        esperando: t.reduce((s, x) => s + x.esperando, 0),
+        falando: t.reduce((s, x) => s + x.falando, 0),
+        dias: t.filter((x) => x.esperando + x.falando > 0).length,
+        primeira: mediaHora(horarios(painel.primeiraPorPessoaDia, nome)),
+        ultima: mediaHora(horarios(painel.ultimaPorPessoaDia, nome)),
+        ligacoes: pv?.ligacoes ?? 0,
+        alos: pv?.alos ?? 0,
+        conexoes: pv?.conexoes ?? 0,
+        agendamentos: t.reduce((s, x) => s + x.agendamentos, 0),
+      };
+    });
+
+  const dias = painel.porDia
+    .map((d): LinhaResumo => {
+      const t = nomes.flatMap((n) => (tempo?.[n]?.[d.dia] ? [tempo[n][d.dia]] : []));
+      const ini = nomes.flatMap((n) => (painel.primeiraPorPessoaDia[n]?.[d.dia] ? [segundosDoDia(painel.primeiraPorPessoaDia[n][d.dia])] : []));
+      const fim = nomes.flatMap((n) => (painel.ultimaPorPessoaDia[n]?.[d.dia] ? [segundosDoDia(painel.ultimaPorPessoaDia[n][d.dia])] : []));
+      return {
+        chave: d.dia,
+        esperando: t.reduce((s, x) => s + x.esperando, 0),
+        falando: t.reduce((s, x) => s + x.falando, 0),
+        dias: t.some((x) => x.esperando + x.falando > 0) ? 1 : 0,
+        primeira: ini.length ? Math.min(...ini) : null,
+        ultima: fim.length ? Math.max(...fim) : null,
+        ligacoes: d.ligacoes,
+        alos: d.alos,
+        conexoes: d.conexoes,
+        agendamentos: agendamentosPorDia.get(d.dia) ?? 0,
+      };
+    })
+    .filter((d) => !fimDeSemana(d.chave) || d.ligacoes + d.alos + d.agendamentos + d.esperando + d.falando > 0);
+  return { pessoas, dias };
 }

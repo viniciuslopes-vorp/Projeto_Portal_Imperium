@@ -8,8 +8,9 @@ import { vinculoCloser } from "@/lib/closer-negocio";
 import { ehGestorDeSdrs } from "@/lib/sdr-negocio";
 import { COOKIE_NEGOCIO, NEGOCIO_COR, buscarNegociosVisiveis, negocioEmFoco, nomeEquipe } from "@/lib/negocios";
 import { TRESC_POR_NEGOCIO } from "@/lib/integracoes/config";
-import { INICIO_TEMPO_LOGADO, MAX_DIAS, agregar, buscarAtividade, buscarAtividadeHistorico, buscarCampanhas, buscarLigacoes, nomesDosAgentes, somarAgendamentos, tempoPorPessoaDia, type TempoPorPessoaDia, linhaDoTempoListas, periodoPedido, primeiraLigacaoPorPessoa, somarAtividade, type Atividade, type PainelEsforco, type PrimeiraLigacao } from "@/lib/esforco-3c";
+import { INICIO_TEMPO_LOGADO, MAX_DIAS, agregar, buscarAtividadeHistorico, buscarCampanhas, buscarLigacoes, horasLogadasPorPessoa, montarResumo, nomesDosAgentes, somarAgendamentos, tempoPorPessoaDia, type TempoPorPessoaDia, linhaDoTempoListas, periodoPedido, primeiraLigacaoPorPessoa, somarAtividade, type Atividade, type LinhaAtividade, type PainelEsforco, type PrimeiraLigacao } from "@/lib/esforco-3c";
 import { ListasPorPreVendas } from "@/components/esforco/ListasPorPreVendas";
+import { AbasPreVendas, ResumoEsforco } from "@/components/esforco/ResumoEsforco";
 import { TempoLogadoDiario } from "@/components/esforco/TempoLogadoDiario";
 import { PARAMETROS } from "@/lib/forecast-negocios";
 import { INICIO_REALIZADO } from "@/lib/integracoes/config";
@@ -94,20 +95,37 @@ export default async function Esforco3cPage(props: { searchParams: Promise<Param
   let painel: PainelEsforco | null = null;
   let atividade: Atividade | null = null;
   let tempoLogado: TempoPorPessoaDia | null = null;
+  /** O mesmo tempo, para o resumo do topo: null quando o filtro de lista não divide o tempo ou o 3C não respondeu. */
+  let tempoResumo: TempoPorPessoaDia | null = null;
+  const porBase = filtro.campanhas.length + filtro.listas.length > 0;
   // Etapas do Pipefácil por dia (agendadas, realizadas, vendas do Outbound): o realizado do funil do Dashboard,
   // da pessoa escolhida quando há filtro de pré-vendas.
   const crmPorDia = new Map<string, { agendamentos: number; realizadas: number; vendas: number }>();
   let erro: string | null = null;
   let truncado = false;
   try {
-    const lido = await buscarLigacoes(atual.slug, de, ate, hoje);
+    // Tempo de cada pré-vendas em todas as campanhas da conta, por hora, desde novembro (ou do início do período, se
+    // for antes): serve à primeira e à última ligação, à utilização do período e ao gráfico por dia.
+    const inicioTempo = de < INICIO_TEMPO_LOGADO ? de : INICIO_TEMPO_LOGADO;
+    const lerTempo = async () => {
+      const campanhas = await buscarCampanhas(atual.slug);
+      return { campanhas, linhas: await buscarAtividadeHistorico(atual.slug, inicioTempo, hoje, campanhas.map((c) => c.id)) };
+    };
+    const [lido, medido] = await Promise.all([
+      buscarLigacoes(atual.slug, de, ate, hoje),
+      lerTempo().catch((e): { campanhas: { id: number; nome: string }[]; linhas: LinhaAtividade[] } | null => {
+        console.error("esforço 3C (tempo logado):", e);
+        return null;
+      }),
+    ]);
     truncado = lido.truncado;
-    painel = agregar(atual.slug, lido.ligacoes, de, ate, filtro, TRESC_POR_NEGOCIO[atual.slug].segundosConexao);
+    painel = agregar(atual.slug, lido.ligacoes, de, ate, filtro, TRESC_POR_NEGOCIO[atual.slug].segundosConexao, medido ? horasLogadasPorPessoa(medido.linhas) : undefined);
     {
       const mapa = TRESC_POR_NEGOCIO[atual.slug].agentes ?? {};
-      const pessoas = filtro.agentes.length
-        ? Array.from(new Set(lido.ligacoes.filter((l) => l.agente && filtro.agentes.includes(l.agente) && l.agenteId && mapa[l.agenteId]).map((l) => mapa[l.agenteId as number])))
-        : [];
+      // Pelo nome no 3C: das ligações e das medições de tempo (quem não atendeu ninguém só aparece nas medições).
+      const nomes = nomesDosAgentes(medido?.linhas ?? []);
+      for (const l of lido.ligacoes) if (l.agenteId && l.agente) nomes.set(l.agenteId, l.agente);
+      const pessoas = Array.from(new Set(Array.from(nomes).flatMap(([id, nome]) => (filtro.agentes.includes(nome) && mapa[id] ? [mapa[id]] : []))));
       const BASE = { reunioes_agendadas: "agendamentos", reunioes_realizadas: "realizadas", vendas: "vendas" } as const;
       const etapas = filtro.agentes.length ? pessoas.flatMap((id) => Object.keys(BASE).map((e) => `pv:${id}:${e}`)) : Object.keys(BASE);
       if (etapas.length) {
@@ -129,34 +147,18 @@ export default async function Esforco3cPage(props: { searchParams: Promise<Param
         }
       }
     }
-    // Utilização: o 3C mede o tempo do agente por campanha (não por lista). Campanhas do período (ou as
-    // escolhidas) e, com pré-vendas escolhido, só o tempo deles.
-    if (filtro.listas.length === 0) {
-      const campanhas = lido.ligacoes.filter((l) => filtro.campanhas.length === 0 || filtro.campanhas.includes(l.campanha)).map((l) => l.campanhaId).filter((x): x is number => !!x);
-      const ids = filtro.agentes.length
-        ? new Set(lido.ligacoes.filter((l) => l.agente && filtro.agentes.includes(l.agente) && l.agenteId).map((l) => l.agenteId as number))
+    // O 3C mede o tempo do agente por campanha (não por lista): todas as campanhas, ou as escolhidas (pelo nome no
+    // 3C ou pelo nome que aparece nas ligações), e só os pré-vendas escolhidos.
+    if (medido) {
+      const idsCampanha = filtro.campanhas.length
+        ? new Set([
+            ...medido.campanhas.filter((c) => filtro.campanhas.includes(c.nome)).map((c) => c.id),
+            ...lido.ligacoes.filter((l) => l.campanhaId && filtro.campanhas.includes(l.campanha)).map((l) => l.campanhaId as number),
+          ])
         : null;
-      try {
-        atividade = somarAtividade(await buscarAtividade(atual.slug, de, ate, hoje, campanhas), ids);
-      } catch (e) {
-        console.error("esforço 3C (atividade):", e);
-      }
-    }
-    // Tempo logado por dia, desde novembro (não segue o período): todas as campanhas da conta, ou as
-    // escolhidas (pelo nome no 3C ou pelo nome que aparece nas ligações), e só os pré-vendas escolhidos.
-    try {
-      const todas = await buscarCampanhas(atual.slug);
-      const ids = filtro.campanhas.length
-        ? Array.from(
-            new Set([
-              ...todas.filter((c) => filtro.campanhas.includes(c.nome)).map((c) => c.id),
-              ...lido.ligacoes.filter((l) => l.campanhaId && filtro.campanhas.includes(l.campanha)).map((l) => l.campanhaId as number),
-            ]),
-          )
-        : todas.map((c) => c.id);
-      const linhas = await buscarAtividadeHistorico(atual.slug, INICIO_TEMPO_LOGADO, hoje, ids);
       const soAgentes = filtro.agentes.length ? new Set(filtro.agentes) : null;
-      const porPessoa = tempoPorPessoaDia(linhas, soAgentes);
+      const linhas = medido.linhas.filter((l) => (!idsCampanha || idsCampanha.has(l.campanhaId ?? 0)) && (!soAgentes || (l.agente && soAgentes.has(l.agente))));
+      if (filtro.listas.length === 0) atividade = somarAtividade(linhas.filter((l) => l.dia >= de && l.dia <= ate), null);
       // Agendamentos do Outbound de cada pré-vendas por dia (o mesmo realizado do funil do Dashboard).
       const usuarioPorAgente = TRESC_POR_NEGOCIO[atual.slug].agentes ?? {};
       const etapasPv = Array.from(new Set(Object.values(usuarioPorAgente))).map((u) => `pv:${u}:reunioes_agendadas`);
@@ -169,15 +171,15 @@ export default async function Esforco3cPage(props: { searchParams: Promise<Param
           .eq("canal", "outbound")
           .eq("fonte", "pipefacil")
           .in("etapa", etapasPv)
-          .gte("data", INICIO_TEMPO_LOGADO)
+          .gte("data", inicioTempo)
           .lte("data", hoje)
           .range(0, 9999);
         if (error) console.error("esforço 3C (agendamentos):", error.message);
         for (const r of data ?? []) funil.push({ data: r.data, etapa: r.etapa, quantidade: Number(r.quantidade) });
       }
-      tempoLogado = somarAgendamentos(porPessoa, funil, usuarioPorAgente, nomesDosAgentes(linhas), soAgentes);
-    } catch (e) {
-      console.error("esforço 3C (tempo logado):", e);
+      tempoLogado = somarAgendamentos(tempoPorPessoaDia(linhas, null), funil, usuarioPorAgente, nomesDosAgentes(medido.linhas), soAgentes);
+      // Agendamento não se divide por campanha nem por lista: com esses filtros, o resumo leva só o tempo.
+      tempoResumo = filtro.listas.length ? null : porBase ? tempoPorPessoaDia(linhas, null) : tempoLogado;
     }
   } catch (e) {
     console.error("esforço 3C:", e);
@@ -198,6 +200,7 @@ export default async function Esforco3cPage(props: { searchParams: Promise<Param
   };
   const filtrando = filtro.agentes.length + filtro.campanhas.length + filtro.listas.length > 0;
   const seg = painel?.segundosConexao ?? 60;
+  const resumo = painel ? montarResumo(painel, tempoResumo, new Map(Array.from(crmPorDia, ([dia, d]) => [dia, d.agendamentos]))) : null;
   // Listas ao longo do tempo: uma linha do tempo por pré-vendas, de quem mais discou para quem menos.
   const diasDoPeriodo = painel?.porDia.map((d) => d.dia) ?? [];
   const linhasPorPessoa = Object.entries(painel?.porPessoaDiaLista ?? {})
@@ -288,24 +291,37 @@ export default async function Esforco3cPage(props: { searchParams: Promise<Param
 
       {painel && (
         <>
-          {/* Funil do discador: tentativas → alôs → conexões, com a passagem real contra a ideal */}
-          <FunilDiscador
-            t={painel.totais}
-            agendadas={agendadas}
-            seg={seg}
-            idealAlo={IDEAL_ALO}
-            idealConexao={idealConexao}
-            idealAgendada={idealAgendada}
-            cor={cor}
-            notaAgendadas={[
-              filtro.agentes.length ? "Agendadas: as dos pré-vendas escolhidos, pelo Pipefácil (quem era o responsável pelo lead no agendamento)." : "Agendadas: as do Outbound inteiro, pelo Pipefácil.",
-              filtro.campanhas.length + filtro.listas.length > 0 ? "Não se dividem por campanha nem por lista." : "",
-              de < INICIO_REALIZADO ? `Só existem no Senatus a partir de ${curta(INICIO_REALIZADO)}.` : "",
-            ]
-              .filter(Boolean)
-              .join(" ")}
-          />
+          {/* Resumo do período: do time, ou só do pré-vendas escolhido */}
+          <AbasPreVendas nomes={painel.opcoes.agentes} escolhidos={filtro.agentes} link={(nome) => href({ ag: nome ? [nome] : [] })} cor={cor} />
+          {resumo && (
+            <ResumoEsforco
+              painel={painel}
+              pessoas={resumo.pessoas}
+              dias={resumo.dias}
+              agendamentos={porBase ? null : agendadas}
+              ideais={{ alo: IDEAL_ALO, conexao: idealConexao, agendamento: idealAgendada }}
+              cor={cor}
+              comTempo={tempoResumo !== null}
+              avisoTempo={filtro.listas.length ? "O 3C Plus mede o tempo por campanha, não por lista: tire o filtro de lista para ver." : "O 3C Plus não respondeu agora."}
+              notaAgendamentos={[
+                porBase
+                  ? "Agendamentos não se dividem por campanha nem por lista: tire esses filtros para ver."
+                  : filtro.agentes.length
+                    ? "Agendamentos: os do Outbound no Pipefácil, de quem era o responsável pelo lead no agendamento."
+                    : "Agendamentos: os do Outbound inteiro, pelo Pipefácil.",
+                de < INICIO_REALIZADO ? `Só existem no Senatus a partir de ${curta(INICIO_REALIZADO)}.` : "",
+              ]
+                .filter(Boolean)
+                .join(" ")}
+            />
+          )}
 
+          <details className="group">
+            <summary className="cursor-pointer list-none rounded-lg border border-imperium-line bg-imperium-surface px-4 py-3 text-sm text-stone-200 hover:text-stone-100">
+              <span className="mr-2 inline-block text-stone-500 transition-transform group-open:rotate-90">▸</span>
+              Mais detalhes <span className="text-stone-500">· utilização, evolução, campanhas, listas, horários e diagnóstico</span>
+            </summary>
+            <div className="mt-5 space-y-5">
           {/* Utilização do pré-vendas: tempo no discador e quanto virou conversa */}
           <section className="rounded-lg border border-imperium-line bg-imperium-surface p-4">
             <p className="text-[10px] uppercase tracking-widest" style={{ color: `rgb(${cor})` }}>
@@ -428,16 +444,6 @@ export default async function Esforco3cPage(props: { searchParams: Promise<Param
             </section>
           )}
 
-          {/* Performance por pré-vendas */}
-          <TabelaFunil
-            rotulo="Equipe"
-            titulo="Performance por pré-vendas"
-            coluna="Pré-vendas"
-            nota="Tentativas: as das campanhas do pré-vendas (o discador disca sem agente, então a tentativa é da campanha, que leva o nome de quem a trabalha). Alôs e conexões: as que ele atendeu."
-            linhas={painel.porPreVendas.map((x) => ({ ...x, chave: x.nome, fraco: !x.temDono }))}
-            seg={seg}
-          />
-
           {/* Performance por campanha */}
           <TabelaFunil rotulo="Campanhas" titulo="Performance por campanha" coluna="Campanha" linhas={painel.porCampanha.map((c) => ({ ...c, chave: c.campanha, nome: c.campanha }))} seg={seg} />
 
@@ -478,6 +484,8 @@ export default async function Esforco3cPage(props: { searchParams: Promise<Param
               <Barras itens={painel.porDiagnostico.filter((d) => d.ligacoes > 0)} cor={cor} total={painel.totais.ligacoes} vazio="Nenhuma tentativa no período." />
             </div>
           </section>
+            </div>
+          </details>
         </>
       )}
     </main>
@@ -492,97 +500,6 @@ function Kpi({ rotulo, valor, sub, dica, nota }: { rotulo: string; valor: string
       <div className="text-[11px] text-stone-500">{sub}</div>
       {nota && <p className="mt-2 border-t border-imperium-line pt-2 text-[11px] text-wine-bright">{nota}</p>}
     </div>
-  );
-}
-
-/** Funil do discador: cada etapa num trapézio, a passagem ideal à esquerda e a real à direita. A última etapa,
- *  Agendadas, vem do Pipefácil (reuniões agendadas do Outbound no período). */
-function FunilDiscador({
-  t,
-  agendadas,
-  seg,
-  idealAlo,
-  idealConexao,
-  idealAgendada,
-  cor,
-  notaAgendadas,
-}: {
-  t: PainelEsforco["totais"];
-  agendadas: number;
-  seg: number;
-  idealAlo: number;
-  idealConexao: number;
-  idealAgendada: number | null;
-  cor: string;
-  notaAgendadas: string;
-}) {
-  const etapas = [
-    { nome: "Tentativas", valor: t.ligacoes, sub: "discagens das campanhas", dica: "Tudo o que o discador discou, atendido ou não.", ideal: null, real: null },
-    { nome: "Alôs", valor: t.alos, sub: "atendida e falou com o pré-vendas", dica: "Ligação atendida que chegou ao pré-vendas (mesma regra do funil do Dashboard).", ideal: idealAlo, real: t.ligacoes > 0 ? t.alos / t.ligacoes : null },
-    { nome: "Conexões", valor: t.conexoes, sub: `${seg} s ou mais de conversa`, dica: `Conversas de ${seg} s ou mais com o pré-vendas.`, ideal: idealConexao, real: t.alos > 0 ? t.conexoes / t.alos : null },
-    {
-      nome: "Agendadas",
-      valor: agendadas,
-      sub: "reuniões agendadas do Outbound",
-      dica: "Reuniões agendadas do Outbound no Pipefácil, no período (mesma regra do funil do Dashboard).",
-      ideal: idealAgendada,
-      real: t.conexoes > 0 ? agendadas / t.conexoes : null,
-    },
-  ];
-  const fmtPct = (v: number) => `${(v * 100).toLocaleString("pt-BR", { maximumFractionDigits: 1 })}%`;
-  return (
-    <section className="rounded-lg border border-imperium-line bg-imperium-surface p-4">
-      <div className="grid grid-cols-[4.5rem_minmax(0,1fr)_minmax(11rem,15rem)] gap-x-3">
-        {etapas.map((e, i) => {
-          const topo = 100 - i * 16;
-          const base = topo - 16;
-          const dif = e.real !== null && e.ideal !== null ? (e.real - e.ideal) * 100 : null;
-          return (
-            <div key={e.nome} className="contents">
-              <div className="flex flex-col items-end justify-center border-r border-imperium-line pr-3 text-right">
-                {e.ideal !== null && (
-                  <>
-                    <span className="text-[10px] uppercase tracking-widest text-stone-500">Ideal</span>
-                    <span className="text-lg font-semibold text-stone-100">{fmtPct(e.ideal)}</span>
-                  </>
-                )}
-              </div>
-              <div className="flex h-16 items-center justify-center">
-                <div
-                  className="flex h-full w-full items-center justify-center text-2xl font-semibold text-stone-950"
-                  style={{
-                    clipPath: `polygon(${(100 - topo) / 2}% 0, ${100 - (100 - topo) / 2}% 0, ${100 - (100 - base) / 2}% 100%, ${(100 - base) / 2}% 100%)`,
-                    backgroundColor: `rgb(${cor} / ${0.5 + i * 0.16})`,
-                    marginTop: i ? 2 : 0,
-                  }}
-                >
-                  {num(e.valor)}
-                </div>
-              </div>
-              <div className="flex flex-col justify-center border-l border-imperium-line pl-3 text-xs" title={e.dica}>
-                <span className="font-semibold text-stone-100">{e.nome}</span>
-                <span className="text-[11px] text-stone-500">{e.sub}</span>
-                {e.real !== null && (
-                  <span className="mt-0.5 text-[11px] text-stone-300">
-                    Real <span className="font-semibold text-stone-100">{fmtPct(e.real)}</span>{" "}
-                    {dif !== null && (
-                      <span className={`rounded px-1 ${dif >= 0 ? "bg-success/15 text-success-bright" : "bg-wine/15 text-wine-bright"}`}>
-                        {dif >= 0 ? "▲" : "▼"} {Math.abs(dif).toLocaleString("pt-BR", { maximumFractionDigits: 1 })} p.p. {dif >= 0 ? "acima" : "abaixo"}
-                      </span>
-                    )}
-                  </span>
-                )}
-              </div>
-            </div>
-          );
-        })}
-      </div>
-      <p className="mt-3 text-[11px] text-stone-500">
-        Ideal: alô {fmtPct(idealAlo)} das tentativas (meta do comercial) · conexão {fmtPct(idealConexao)} dos alôs
-        {idealAgendada !== null && ` · agendada ${fmtPct(idealAgendada)} das conexões`} (forecast da B.U.).
-      </p>
-      {notaAgendadas && <p className="mt-1 text-[11px] text-stone-500">{notaAgendadas}</p>}
-    </section>
   );
 }
 
@@ -742,7 +659,7 @@ function PrimeiraLigacaoSecao({ pessoas, dias: todos, cor }: { pessoas: Primeira
       </p>
       <h2 className="font-display text-lg text-stone-100">Horário da primeira ligação</h2>
       <p className="mt-0.5 text-[12px] text-stone-400">
-        A primeira tentativa de cada pré-vendas no dia (horário de Brasília), contando as que o discador fez nas campanhas dele, que levam o nome de quem as trabalha.
+        A primeira tentativa de cada pré-vendas no dia (horário de Brasília), contando as que o discador fez nas campanhas dele enquanto ele estava logado.
         {!umDia && " Média e mediana só dos dias em que ele discou; quem começa mais cedo vem primeiro. Traço: dia útil sem ligação."}
       </p>
       {pessoas.length === 0 ? (

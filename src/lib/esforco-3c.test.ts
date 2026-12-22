@@ -335,3 +335,76 @@ describe("tempo logado por dia", () => {
     ]);
   });
 });
+
+describe("resumo do período (topo da aba)", () => {
+  // Caso real de 21/12/2026: o Jorge saiu do discador de manhã e o Vinicius atendeu uma ligação da campanha dele às 16h.
+  const b = (p: Record<string, unknown>) =>
+    enxugar({ call_date: "2026-12-21 09:44:38", agent: "-", agent_id: null, has_agent: false, campaign: "Jorge Abudi", campaign_id: 1, list: "L", status_id: 9, speaking_with_agent_time: "00:00:00", ...p });
+  const alo = (p: Record<string, unknown>) => b({ has_agent: true, status_id: 7, speaking_with_agent_time: "00:00:14", ...p });
+  const ligs = [
+    b({}),
+    alo({ call_date: "2026-12-21 11:48:18", agent: "Jorge Abudi", agent_id: 3, qualification: "Desligou" }),
+    b({ call_date: "2026-12-21 11:53:04" }),
+    alo({ call_date: "2026-12-21 16:24:27", agent: "Vinicius Ferreira", agent_id: 2, speaking_with_agent_time: "00:01:43", qualification: "Sem interesse" }),
+    b({ call_date: "2026-12-21 16:26:29" }),
+    alo({ call_date: "2026-12-21 10:00:00", campaign: "Vinicius Ferreira", campaign_id: 2, agent: "Vinicius Ferreira", agent_id: 2, qualification: "-" }),
+  ];
+  const linhas = [
+    { agenteId: 3, agente: "Jorge Abudi", dia: "2026-12-21", hora: "09", esperando: 718, falando: 85, pos: 60 },
+    { agenteId: 3, agente: "Jorge Abudi", dia: "2026-12-21", hora: "11", esperando: 2361, falando: 227, pos: 253 },
+    { agenteId: 3, agente: "Jorge Abudi", dia: "2026-12-21", hora: "16", esperando: 0, falando: 0, pos: 30 },
+    { agenteId: 2, agente: "Vinicius Ferreira", dia: "2026-12-21", hora: "10", esperando: 100, falando: 14, pos: 0 },
+  ];
+
+  it("a última ligação não é a da campanha dele que outro atendeu", async () => {
+    const { horasLogadasPorPessoa } = await import("./esforco-3c");
+    const p = agregar("vorp", ligs, "2026-12-21", "2026-12-21", {}, 60, horasLogadasPorPessoa(linhas));
+    expect(p.primeiraPorPessoaDia["Jorge Abudi"]).toEqual({ "2026-12-21": "09:44:38" });
+    expect(p.ultimaPorPessoaDia).toEqual({ "Jorge Abudi": { "2026-12-21": "11:53:04" }, "Vinicius Ferreira": { "2026-12-21": "16:24:27" } });
+    // A tentativa continua sendo da campanha (regra do Dashboard).
+    expect(p.tentativasPorPessoaDia["Jorge Abudi"]["2026-12-21"]).toBe(5);
+    // Sem as horas do 3C, vale a campanha inteira.
+    expect(agregar("vorp", ligs, "2026-12-21", "2026-12-21", {}, 60).ultimaPorPessoaDia["Jorge Abudi"]).toEqual({ "2026-12-21": "16:26:29" });
+  });
+
+  it("hora em que ele atendeu conta mesmo sem medição do 3C", () => {
+    const p = agregar("vorp", ligs, "2026-12-21", "2026-12-21", {}, 60, new Set());
+    expect(p.primeiraPorPessoaDia["Jorge Abudi"]).toEqual({ "2026-12-21": "11:48:18" });
+    expect(p.ultimaPorPessoaDia["Jorge Abudi"]).toEqual({ "2026-12-21": "11:53:04" });
+  });
+
+  it("qualificação de todos os alôs, com a soma igual aos alôs e a divisão por quem atendeu", () => {
+    const p = agregar("vorp", ligs, "2026-12-21", "2026-12-21", {}, 60);
+    expect(p.qualificacaoAlos).toEqual([
+      { nome: "Desligou", ligacoes: 1, porPessoa: { "Jorge Abudi": 1 } },
+      { nome: "Sem interesse", ligacoes: 1, porPessoa: { "Vinicius Ferreira": 1 } },
+      { nome: "Sem qualificação", ligacoes: 1, porPessoa: { "Vinicius Ferreira": 1 } },
+    ]);
+    expect(p.qualificacaoAlos.reduce((s, q) => s + q.ligacoes, 0)).toBe(p.totais.alos);
+    const jorge = agregar("vorp", ligs, "2026-12-21", "2026-12-21", { agentes: ["Jorge Abudi"] }, 60);
+    expect(jorge.qualificacaoAlos.map((q) => q.nome)).toEqual(["Desligou"]);
+  });
+
+  it("pré-vendas que não atendeu ninguém continua dono das tentativas e no filtro", () => {
+    const p = agregar("vorp", [b({}), b({ call_date: "2026-12-21 10:00:00" })], "2026-12-21", "2026-12-21", {}, 60);
+    expect(p.opcoes.agentes).toEqual(["Jorge Abudi"]);
+    expect(p.porPreVendas).toEqual([{ nome: "Jorge Abudi", temDono: true, ligacoes: 2, alos: 0, conexoes: 0 }]);
+  });
+
+  it("junta tempo, horários, ligações e agendamentos por pré-vendas e por dia", async () => {
+    const { horasLogadasPorPessoa, montarResumo } = await import("./esforco-3c");
+    // 19/12 é sábado sem nada: fica fora. 22/12 é dia útil sem ligação: aparece vazio.
+    const p = agregar("vorp", ligs, "2026-12-19", "2026-12-22", {}, 60, horasLogadasPorPessoa(linhas));
+    const tempo = {
+      "Jorge Abudi": { "2026-12-21": { esperando: 3079, falando: 312, agendamentos: 1 }, "2026-12-10": { esperando: 9999, falando: 9999, agendamentos: 9 } },
+      "Vinicius Ferreira": { "2026-12-21": { esperando: 100, falando: 14, agendamentos: 0 } },
+    };
+    const r = montarResumo(p, tempo, new Map([["2026-12-21", 2]]));
+    expect(r.pessoas.map((x) => x.chave)).toEqual(["Jorge Abudi", "Vinicius Ferreira"]);
+    expect(r.pessoas[0]).toEqual({ chave: "Jorge Abudi", esperando: 3079, falando: 312, dias: 1, primeira: 9 * 3600 + 44 * 60 + 38, ultima: 11 * 3600 + 53 * 60 + 4, ligacoes: 5, alos: 1, conexoes: 0, agendamentos: 1 });
+    expect(r.dias.map((x) => x.chave)).toEqual(["2026-12-21", "2026-12-22"]);
+    expect(r.dias[0]).toMatchObject({ esperando: 3179, falando: 326, primeira: 9 * 3600 + 44 * 60 + 38, ultima: 16 * 3600 + 24 * 60 + 27, ligacoes: 6, alos: 3, conexoes: 1, agendamentos: 2 });
+    expect(r.dias[1]).toMatchObject({ primeira: null, ultima: null, ligacoes: 0, agendamentos: 0, dias: 0 });
+    expect(montarResumo(p, null, new Map()).pessoas[0]).toMatchObject({ esperando: 0, falando: 0, dias: 0, ligacoes: 5 });
+  });
+});
