@@ -268,6 +268,18 @@ function coResponsavelPreVendas(d: DealCrm, dono: string | null, cfg?: Pick<Conf
   return co && co !== dono ? co : null;
 }
 
+/**
+ * Segundo da dupla numa venda ganha. Se o card foi invertido depois do Ganho, o co-responsável atual é o dono
+ * (quem era responsável no Ganho) e o segundo passa a ser o responsável atual. Nos negócios em que o
+ * co-responsável é o pré-vendas não há essa troca.
+ */
+function segundoDaDupla(d: DealCrm, dono: string | null, cfg: Pick<ConfigCrm, "coResponsavelPreVendasNaVenda">): string | null {
+  const co = d.co_responsavel_user_id ?? null;
+  if (!co) return null;
+  if (co !== dono) return co;
+  return !cfg.coResponsavelPreVendasNaVenda && d.responsavel_user_id !== dono ? d.responsavel_user_id : null;
+}
+
 /** Pré-vendas de uma venda ganha: o co-responsável do lead nos negócios que usam essa regra (Acrópole, 08/12/2026);
  *  sem co-responsável, quem agendou. */
 export function preVendasDaVenda(
@@ -431,7 +443,7 @@ export function vendasGanhas(deals: DealCrm[], eventos: EventoCrm[], cfg: Config
       closer_user_id: responsavelNoGanho?.get(d.deal_id) ?? d.responsavel_user_id,
       // Pré-vendas da venda: o co-responsável, nos negócios com essa regra; senão o campo pré-vendas do lead.
       sdr_user_id: coResponsavelPreVendas(d, responsavelNoGanho?.get(d.deal_id) ?? d.responsavel_user_id, cfg) ?? d.sdr_user_id,
-      co_responsavel_user_id: d.co_responsavel_user_id && d.co_responsavel_user_id !== (responsavelNoGanho?.get(d.deal_id) ?? d.responsavel_user_id) ? d.co_responsavel_user_id : null,
+      co_responsavel_user_id: segundoDaDupla(d, responsavelNoGanho?.get(d.deal_id) ?? d.responsavel_user_id, cfg),
     });
   }
   return out;
