@@ -845,6 +845,14 @@ describe("pré-vendas da venda = co-responsável (Acrópole)", () => {
     expect(rankingPreVendas(itens, eventos, cfg, new Map()).vendas.map((p) => p.pessoa)).toEqual(["bruno"]);
   });
 
+  it("card invertido depois do Ganho: nos negócios de dupla, o responsável atual vira o segundo da venda", () => {
+    const invertido = { ...bamex, responsavel_user_id: "jorge", co_responsavel_user_id: "bruno" };
+    const noGanho = new Map([["bx", "bruno"]]);
+    const dupla = vendasGanhas([invertido], eventos, { ...cfg, coResponsavelPreVendasNaVenda: false }, noGanho)[0];
+    expect([dupla.closer_user_id, dupla.co_responsavel_user_id]).toEqual(["bruno", "jorge"]);
+    expect(vendasGanhas([invertido], eventos, cfg, noGanho)[0].co_responsavel_user_id).toBeNull();
+  });
+
   it("agendadas e realizadas continuam com quem agendou; negócio sem a regra não muda (Galáticos: co-responsável é dupla)", () => {
     const itens = leadsDoRealizado([bamex], eventos, cfg, "2026-11-01", "2026-12-01");
     expect(rankingPreVendas(itens, eventos, cfg, new Map()).reunioes_realizadas.map((p) => p.pessoa)).toEqual(["bruno"]);
